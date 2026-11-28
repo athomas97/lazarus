@@ -22,6 +22,7 @@ from orchestrator.config import load_env
 from orchestrator.loop import Orchestrator
 from orchestrator.models import Action, ActivityEvent, Event, EventType, utcnow
 from orchestrator.workflows.lead_revival import compute_pulse
+from orchestrator.workflows.morning_report import MorningReport, generate_morning_report
 from orchestrator.workflows.service_call import VoiceCall
 
 OrchestratorFactory = Callable[[], Awaitable[Orchestrator]]
@@ -211,6 +212,16 @@ def create_app(factory: OrchestratorFactory | None = None, *, fake: bool = False
     @app.get("/api/inventory")
     async def inventory():
         return [v.model_dump(mode="json") for v in orch().ctx.repos.inventory.list()]
+
+    @app.get("/api/employees/{employee_id}/morning-report")
+    async def morning_report(employee_id: str) -> MorningReport:
+        # The seeded employee ID is for the demo, not an authentication credential.
+        if not state.fake:
+            raise HTTPException(404, "Demo report unavailable")
+        report = generate_morning_report(orch().ctx, employee_id)
+        if report is None:
+            raise HTTPException(404, "Unknown demo employee")
+        return report
 
     # ------------------------------------------------------------ events (triggers)
     @app.post("/api/events", status_code=202)
