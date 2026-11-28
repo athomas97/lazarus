@@ -1,0 +1,50 @@
+{
+  "simulated": true,
+  "note": "Fictional dealer-group donor vehicles. VIN fragments are fake.",
+  "donor_vehicles": [
+    {
+      "vehicle_id": "V008",
+      "year": 2019,
+      "make": "Fiat",
+      "model": "500X",
+      "vin_last6": "FX0819",
+      "location": {"city": "Calgary", "region": "AB", "country": "CA"},
+      "reason_unsellable": "Frame damage from rear collision; written off for resale",
+      "status": "available",
+      "harvestable_parts": ["P205", "P206"]
+    },
+    {
+      "vehicle_id": "V009",
+      "year": 2017,
+      "make": "Subaru",
+      "model": "Outback",
+      "vin_last6": "SB1742",
+      "location": {"city": "Saskatoon", "region": "SK", "country": "CA"},
+      "reason_unsellable": "Flood damage to interior and wiring",
+      "status": "on_hold",
+      "harvestable_parts": ["P330", "P333"]
+    },
+    {
+      "vehicle_id": "V010",
+      "year": 2020,
+      "make": "Toyota",
+      "model": "RAV4",
+      "vin_last6": "RV2063",
+      "location": {"city": "Lethbridge", "region": "AB", "country": "CA"},
+      "reason_unsellable": "Rollover; roof and pillars crushed",
+      "status": "available",
+      "harvestable_parts": ["P519"]
+    },
+    {
+      "vehicle_id": "V011",
+      "year": 2020,
+      "make": "Fiat",
+      "model": "500X",
+      "vin_last6": "FX2057",
+      "location": {"city": "Red Deer", "region": "AB", "country": "CA"},
+      "reason_unsellable": "Engine fire",
+      "status": "parted_out",
+      "harvestable_parts": ["P205", "P206"]
+    }
+  ]
+}

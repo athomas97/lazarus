@@ -1,0 +1,14 @@
+{
+  "temporary": true,
+  "note": "Fictional demo inventory.",
+  "records": [
+    {"vehicle_id": "V101", "year": 2020, "make": "Honda", "model": "CR-V", "trim": "EX", "body_style": "suv", "price": 27900, "mileage_km": 61000, "status": "available", "location": "Calgary"},
+    {"vehicle_id": "V102", "year": 2021, "make": "Ford", "model": "F-150", "trim": "XLT", "body_style": "truck", "price": 38900, "mileage_km": 48000, "status": "sold", "location": "Calgary"},
+    {"vehicle_id": "V103", "year": 2022, "make": "Ford", "model": "F-150", "trim": "XLT", "body_style": "truck", "price": 41500, "mileage_km": 32000, "status": "available", "location": "Calgary"},
+    {"vehicle_id": "V104", "year": 2020, "make": "Toyota", "model": "Tacoma", "trim": "SR5", "body_style": "truck", "price": 33200, "mileage_km": 70500, "status": "available", "location": "Edmonton"},
+    {"vehicle_id": "V105", "year": 2023, "make": "Hyundai", "model": "Tucson", "trim": "Preferred", "body_style": "suv", "price": 31400, "mileage_km": 18000, "status": "available", "location": "Calgary"},
+    {"vehicle_id": "V106", "year": 2022, "make": "Mazda", "model": "CX-5", "trim": "GS", "body_style": "suv", "price": 29800, "mileage_km": 39000, "status": "available", "location": "Calgary"},
+    {"vehicle_id": "V107", "year": 2023, "make": "Kia", "model": "Seltos", "trim": "EX", "body_style": "suv", "price": 28600, "mileage_km": 21000, "status": "available", "location": "Red Deer"},
+    {"vehicle_id": "V108", "year": 2022, "make": "Toyota", "model": "Corolla", "trim": "LE", "body_style": "sedan", "price": 23400, "mileage_km": 44000, "status": "sold", "location": "Calgary"}
+  ]
+}

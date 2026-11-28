@@ -1,0 +1,31 @@
+# Demo stack: one URL, built frontend served by the API, nothing to install but Docker.
+#   docker compose -f compose.demo.yaml up --build
+#   Open http://localhost:8080
+#
+# Runs on fake AI backends by default (no keys, deterministic demo).
+# For real models: fill in orchestrator/.env, then  LAZARUS_FAKE=0 docker compose -f compose.demo.yaml up --build
+name: lazarus-demo
+
+services:
+  parts-mcp:
+    build: ./parts-mcp
+    restart: unless-stopped
+
+  app:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: demo
+    env_file:
+      - path: ./orchestrator/.env
+        required: false
+    environment:
+      LAZARUS_FAKE: ${LAZARUS_FAKE:-1}
+      PARTS_MCP_URL: http://parts-mcp:8001/mcp
+      PARTS_MCP_COMMAND: ""
+    ports:
+      - "${LAZARUS_DEMO_PORT:-8080}:8000"
+    depends_on:
+      parts-mcp:
+        condition: service_healthy
+    restart: unless-stopped

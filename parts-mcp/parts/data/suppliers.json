@@ -1,0 +1,30 @@
+{
+  "simulated": true,
+  "note": "Fictional suppliers for demo purposes only.",
+  "suppliers": [
+    {
+      "supplier_id": "SUP-01",
+      "name": "Ricambi Torino OEM",
+      "type": "oem",
+      "location": {"city": "Torino", "region": "Piedmont", "country": "IT"}
+    },
+    {
+      "supplier_id": "SUP-02",
+      "name": "Prairie Aftermarket Parts",
+      "type": "aftermarket",
+      "location": {"city": "Edmonton", "region": "AB", "country": "CA"}
+    },
+    {
+      "supplier_id": "SUP-03",
+      "name": "Lakeshore OEM Distribution",
+      "type": "oem",
+      "location": {"city": "Toronto", "region": "ON", "country": "CA"}
+    },
+    {
+      "supplier_id": "SUP-04",
+      "name": "Kansai Auto Export",
+      "type": "oem",
+      "location": {"city": "Osaka", "region": "Osaka", "country": "JP"}
+    }
+  ]
+}

@@ -1,0 +1,79 @@
+{
+  "simulated": true,
+  "note": "Fictional part numbers and fitment for demo purposes only.",
+  "parts": [
+    {
+      "part_number": "P205",
+      "name": "Turbocharger assembly",
+      "category": "engine",
+      "oem_cost": 850,
+      "fits": [{"year_from": 2019, "year_to": 2021, "make": "Fiat", "model": "500X"}]
+    },
+    {
+      "part_number": "P206",
+      "name": "Intercooler",
+      "category": "engine",
+      "oem_cost": 410,
+      "fits": [{"year_from": 2016, "year_to": 2021, "make": "Fiat", "model": "500X"}]
+    },
+    {
+      "part_number": "P110",
+      "name": "Front brake caliper (left)",
+      "category": "brakes",
+      "oem_cost": 240,
+      "fits": [{"year_from": 2016, "year_to": 2021, "make": "Honda", "model": "Civic"}]
+    },
+    {
+      "part_number": "P115",
+      "name": "Front brake rotor",
+      "category": "brakes",
+      "oem_cost": 95,
+      "fits": [{"year_from": 2016, "year_to": 2021, "make": "Honda", "model": "Civic"}]
+    },
+    {
+      "part_number": "P330",
+      "name": "Transmission control module",
+      "category": "electrical",
+      "oem_cost": 1120,
+      "fits": [{"year_from": 2015, "year_to": 2019, "make": "Subaru", "model": "Outback"}]
+    },
+    {
+      "part_number": "P333",
+      "name": "Radiator",
+      "category": "cooling",
+      "oem_cost": 380,
+      "fits": [{"year_from": 2015, "year_to": 2019, "make": "Subaru", "model": "Outback"}]
+    },
+    {
+      "part_number": "P412",
+      "name": "Alternator",
+      "category": "electrical",
+      "oem_cost": 520,
+      "fits": [
+        {"year_from": 2018, "year_to": 2020, "make": "Ford", "model": "F-150"},
+        {"year_from": 2018, "year_to": 2020, "make": "Ford", "model": "Expedition"}
+      ]
+    },
+    {
+      "part_number": "P518",
+      "name": "Water pump",
+      "category": "cooling",
+      "oem_cost": 310,
+      "fits": [{"year_from": 2019, "year_to": 2022, "make": "Toyota", "model": "RAV4"}]
+    },
+    {
+      "part_number": "P519",
+      "name": "A/C compressor",
+      "category": "climate",
+      "oem_cost": 690,
+      "fits": [{"year_from": 2019, "year_to": 2022, "make": "Toyota", "model": "RAV4"}]
+    },
+    {
+      "part_number": "P621",
+      "name": "Headlamp assembly (left)",
+      "category": "lighting",
+      "oem_cost": 460,
+      "fits": [{"year_from": 2016, "year_to": 2021, "make": "Hyundai", "model": "Tucson"}]
+    }
+  ]
+}

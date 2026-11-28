@@ -1,0 +1,11 @@
+{
+  "temporary": true,
+  "note": "Fictional demo data. Dates are relative to the moment the fixtures load.",
+  "records": [
+    {"lead_id": "L001", "customer_id": "C001", "source": "website", "interested_vehicle_id": "V102", "last_contacted_days_ago": 9, "notes": "Wants a pickup for work."},
+    {"lead_id": "L002", "customer_id": "C003", "source": "walk-in", "interested_vehicle_id": "V104", "last_contacted_days_ago": 25, "notes": "Opted out of all contact."},
+    {"lead_id": "L003", "customer_id": "C004", "source": "website", "interested_vehicle_id": "V105", "last_contacted_days_ago": 1, "notes": "Test drive booked."},
+    {"lead_id": "L004", "customer_id": "C005", "source": "phone", "interested_vehicle_id": "V101", "last_contacted_days_ago": 4, "notes": "Comparing financing offers."},
+    {"lead_id": "L005", "customer_id": "C006", "source": "referral", "interested_vehicle_id": null, "last_contacted_days_ago": 2, "notes": "Browsing compact SUVs."}
+  ]
+}

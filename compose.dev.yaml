@@ -1,0 +1,51 @@
+# Development stack with hot reload.
+#   docker compose -f compose.dev.yaml up --build
+#   UI  http://localhost:5173   API  http://localhost:8000/docs   Parts MCP  http://localhost:8001/mcp
+#
+# AI backends are fake (no keys) unless you set LAZARUS_FAKE=0 and fill in orchestrator/.env.
+name: lazarus-dev
+
+services:
+  parts-mcp:
+    build: ./parts-mcp
+    ports:
+      - "8001:8001"
+    volumes:
+      - ./parts-mcp/parts:/app/parts-mcp/parts
+
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: dev
+    env_file:
+      - path: ./orchestrator/.env
+        required: false
+    environment:
+      LAZARUS_FAKE: ${LAZARUS_FAKE:-1}
+      PARTS_MCP_URL: http://parts-mcp:8001/mcp
+      PARTS_MCP_COMMAND: ""   # the URL above wins over anything in .env
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./backend/lazarus_api:/app/backend/lazarus_api
+      - ./orchestrator/orchestrator:/app/orchestrator/orchestrator
+    depends_on:
+      parts-mcp:
+        condition: service_healthy
+
+  web:
+    build:
+      context: .
+      dockerfile: frontend/lazarus-frontend/Dockerfile.dev
+    environment:
+      LAZARUS_API_URL: http://api:8000
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./frontend/lazarus-frontend/src:/app/src
+      - ./frontend/lazarus-frontend/public:/app/public
+      - ./frontend/lazarus-frontend/index.html:/app/index.html
+      - ./frontend/lazarus-frontend/vite.config.js:/app/vite.config.js
+    depends_on:
+      - api
