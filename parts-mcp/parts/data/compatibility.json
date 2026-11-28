@@ -1,0 +1,127 @@
+{
+  "simulated": true,
+  "note": "Fictional compatibility records. Each record is one sourcing option for a part. The server never infers compatibility beyond these records.",
+  "records": [
+    {
+      "record_id": "C001",
+      "part_number": "P205",
+      "source_type": "donor_vehicle",
+      "donor_vehicle_id": "V008",
+      "part_name": "Turbocharger assembly (used, from donor vehicle)",
+      "condition": "used",
+      "eta_days": 2,
+      "cost": 220,
+      "notes": "Same model year and engine as the customer's vehicle. Cost covers removal and transport from Calgary."
+    },
+    {
+      "record_id": "C002",
+      "part_number": "P205",
+      "source_type": "supplier_aftermarket",
+      "supplier_id": "SUP-02",
+      "part_name": "Turbocharger assembly (aftermarket equivalent)",
+      "condition": "new",
+      "eta_days": 4,
+      "cost": 790,
+      "notes": "New aftermarket unit, in stock in Edmonton."
+    },
+    {
+      "record_id": "C003",
+      "part_number": "P205",
+      "source_type": "donor_vehicle",
+      "donor_vehicle_id": "V011",
+      "part_name": "Turbocharger assembly (used, from donor vehicle)",
+      "condition": "used",
+      "eta_days": 3,
+      "cost": 250,
+      "notes": "Donor has been parted out; must never be offered."
+    },
+    {
+      "record_id": "C004",
+      "part_number": "P110",
+      "source_type": "supplier_new",
+      "supplier_id": "SUP-03",
+      "part_name": "Front brake caliper (left), OEM",
+      "condition": "new",
+      "eta_days": 3,
+      "cost": 265,
+      "notes": "Domestic OEM stock in Toronto."
+    },
+    {
+      "record_id": "C005",
+      "part_number": "P330",
+      "source_type": "donor_vehicle",
+      "donor_vehicle_id": "V009",
+      "part_name": "Transmission control module (used, from donor vehicle)",
+      "condition": "used",
+      "eta_days": 1,
+      "cost": 300,
+      "notes": "Donor is on hold pending an insurance decision."
+    },
+    {
+      "record_id": "C006",
+      "part_number": "P330",
+      "source_type": "supplier_aftermarket",
+      "supplier_id": "SUP-02",
+      "part_name": "Transmission control module (remanufactured equivalent)",
+      "condition": "new",
+      "eta_days": 8,
+      "cost": 1180,
+      "notes": "Ships from an Edmonton warehouse after programming."
+    },
+    {
+      "record_id": "C007",
+      "part_number": "P412",
+      "source_type": "supplier_aftermarket",
+      "supplier_id": "SUP-02",
+      "part_name": "Alternator (aftermarket equivalent)",
+      "condition": "new",
+      "eta_days": 2,
+      "cost": 430,
+      "notes": "In stock in Edmonton."
+    },
+    {
+      "record_id": "C008",
+      "part_number": "P518",
+      "source_type": "supplier_aftermarket",
+      "supplier_id": "SUP-02",
+      "part_name": "Water pump (aftermarket equivalent)",
+      "condition": "new",
+      "eta_days": 3,
+      "cost": 275,
+      "notes": "In stock in Edmonton."
+    },
+    {
+      "record_id": "C009",
+      "part_number": "P518",
+      "source_type": "donor_vehicle",
+      "donor_vehicle_id": "V010",
+      "part_name": "Water pump (used, from donor vehicle)",
+      "condition": "used",
+      "eta_days": 2,
+      "cost": 120,
+      "notes": "Fitment matches, but this part is no longer listed as harvestable on the donor."
+    },
+    {
+      "record_id": "C010",
+      "part_number": "P621",
+      "source_type": "supplier_aftermarket",
+      "supplier_id": "SUP-02",
+      "part_name": "Headlamp assembly (left), aftermarket equivalent",
+      "condition": "new",
+      "eta_days": 2,
+      "cost": 340,
+      "notes": "In stock in Edmonton."
+    },
+    {
+      "record_id": "C011",
+      "part_number": "P519",
+      "source_type": "donor_vehicle",
+      "donor_vehicle_id": "V010",
+      "part_name": "A/C compressor (used, from donor vehicle)",
+      "condition": "used",
+      "eta_days": 2,
+      "cost": 180,
+      "notes": "Compressor undamaged in rollover; removal and transport from Lethbridge."
+    }
+  ]
+}
