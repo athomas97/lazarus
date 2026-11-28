@@ -17,6 +17,7 @@ uv run pytest
 | `LAZARUS_FAKE=1` | Same as `--fake` |
 | `LAZARUS_ENV_FILE` | Path to the config file (default `.env`) |
 | `LAZARUS_FRONTEND_DIST` | A built frontend to serve at `/` |
+| `LAZARUS_SECRET_KEY` | Encryption key for API keys stored in the database (see [Database](#database)). Never commit it. |
 
 `lazarus_api.app:app_from_env` is a `uvicorn --factory` entry point; the Docker images use it.
 
@@ -58,7 +59,156 @@ The event endpoints return `202` straight away. Add `?wait=true` to return only 
 
 Connecting a microphone or phone line to this socket is up to the client.
 
+## Database
+
+The relational schema for Lazarus is defined with SQLAlchemy 2.0 in `models.py` and stored in SQLite at `backend/lazarus.db` (ignored by git).
+
+> **Current status:** the API above still runs on the orchestrator's in-memory fixtures. The SQLAlchemy database is the planned real store. Connecting it means passing repositories built on `models.py` to `Orchestrator.from_env(repos=...)` (see [Notes](#notes)).
+
+```sh
+python models.py        # create the tables
+python seeds.py         # reset and load the demo story (Jake, Maria, ...)
+python queries.py       # run the example agent queries
+python api_keys.py add  # store a voice or text API key (encrypted); run from backend/
+python api_keys.py list # list stored keys, masked
+```
+
+| File | What it does |
+|---|---|
+| `models.py` | Table definitions, enums and the database connection |
+| `seeds.py` | Demo data: Jake (flatlining purchase lead), Maria (19-day parts wait), donor car, parts, Alex Chen (E001) |
+| `queries.py` | Pulse, bait-and-switch self-check, parts options (safety filtered), trade-in candidates |
+| `crypto.py` | Encrypts API keys at rest using `LAZARUS_SECRET_KEY` |
+| `api_keys.py` | Add, list and read the active `text` and `voice` credentials |
+
+### Business rules
+
+- **Lead:** a person who contacts the dealership by phone, walk-in, or the website (once they leave contact details).
+  - **Class** (what they want): `browsing`, `test_drive`, `purchase`, `repair`, `trade_in`
+  - **Status** (where they are): `new`, `interested`, `closed`, `won`, `lost`
+  - **Source** (how they came): `phone`, `walk_in`, `website`
+- **Pulse** is calculated, not stored, and only for `new` and `interested` leads: 0–2 days since contact = healthy, 3–4 = weak, 5–14 = flatlining, 15+ = dead.
+- **Consent:** only text customers with `sms_opt_in = true`. `contact_preferences` is how they would like to be contacted; `sms_opt_in` is whether we are allowed to text them.
+- **Bait-and-switch guard:** a vehicle must be `for_sale` before a message mentions it.
+- **Safety:** parts marked `safety_critical` or `open_recall` are never offered.
+- **Trade-in candidate:** repair ≥ $3,000 **or** waiting ≥ 14 days.
+- **Human in the loop:** agents draft; an employee approves every customer message (`agent_actions.approval_status`).
+- **API keys** are encrypted in `api_credentials` and never sent to the frontend.
+
+### ERD
+
+```mermaid
+erDiagram
+    CUSTOMERS ||--o{ LEADS : "makes"
+    CUSTOMERS |o--o{ VEHICLES : "owns"
+    CUSTOMERS ||--o{ SERVICE_REQUESTS : "books"
+    CUSTOMERS ||--o{ MESSAGES : "sends/receives"
+    VEHICLES |o--o{ LEADS : "is wanted in"
+    VEHICLES ||--o{ SERVICE_REQUESTS : "is serviced in"
+    VEHICLES |o--o{ PARTS : "donates"
+    SERVICE_REQUESTS |o--o{ LEADS : "creates"
+    SERVICE_REQUESTS |o--o| PARTS : "reserves"
+    LEADS |o--o{ MESSAGES : "has"
+    SERVICE_REQUESTS |o--o{ MESSAGES : "has"
+    LEADS |o--o{ AGENT_ACTIONS : "triggers"
+    SERVICE_REQUESTS |o--o{ AGENT_ACTIONS : "triggers"
+    PARTS }o..o{ PART_FITMENTS : "matched by part_number"
+
+    CUSTOMERS {
+        int id PK
+        string name
+        string phone
+        string email
+        string contact_preferences
+        bool sms_opt_in
+    }
+    EMPLOYEES {
+        int id PK
+        string employee_number UK
+        string name
+        string role
+        bool is_active
+    }
+    VEHICLES {
+        int id PK
+        string vin UK
+        string make
+        string model
+        int year
+        int mileage_km
+        string inventory_status
+        int owner_customer_id FK
+    }
+    LEADS {
+        int id PK
+        int customer_id FK
+        int vehicle_interest_id FK
+        int service_request_id FK
+        string lead_class
+        string source
+        string status
+        datetime last_contact_at
+    }
+    MESSAGES {
+        int id PK
+        int customer_id FK
+        int lead_id FK
+        int service_request_id FK
+        string direction
+        string channel
+        string tag
+        datetime sent_at
+    }
+    SERVICE_REQUESTS {
+        int id PK
+        int customer_id FK
+        int vehicle_id FK
+        string required_part_number
+        decimal repair_cost
+        string status
+        datetime opened_at
+        int reserved_part_id FK
+    }
+    PARTS {
+        int id PK
+        string part_number
+        string source
+        int donor_vehicle_id FK
+        string location
+        int lead_time_days
+        bool safety_critical
+        bool open_recall
+    }
+    PART_FITMENTS {
+        int id PK
+        string part_number
+        string make
+        string model
+        int year_from
+        int year_to
+    }
+    AGENT_ACTIONS {
+        int id PK
+        string agent_name
+        int lead_id FK
+        int service_request_id FK
+        string recommendation
+        string approval_status
+    }
+    API_CREDENTIALS {
+        int id PK
+        string name UK
+        string credential_type
+        string model_name
+        string base_url
+        string api_key "encrypted"
+        bool is_active
+    }
+```
+
+`EMPLOYEES` and `API_CREDENTIALS` are not linked to other tables yet. Planned: `agent_actions.assigned_employee_id` so each employee sees their own tasks.
+
 ## Notes
 
 - **One orchestrator per process:** state is in memory, so run a single worker.
-- **Real database later:** pass real repositories to `Orchestrator.from_env(repos=...)` in `default_factory`. Nothing else changes.
+- **Real database later:** pass real repositories to `Orchestrator.from_env(repos=...)` in `default_factory`. Nothing else changes. The schema to build them on is in [Database](#database).
