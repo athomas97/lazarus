@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lazarus Parts Reuse</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <div>
+    <div class="brand">Lazarus</div>
+    <div class="tagline">Reuse good parts from trade-in cars instead of buying new.</div>
+  </div>
+  <div class="header-right">
+    <div id="saved" class="saved"></div>
+    <select id="dealer-select" aria-label="Dealership"></select>
+  </div>
+</header>
+
+<nav class="tabs">
+  <button data-tab="intake"><span class="num">1</span> Take in a car</button>
+  <button data-tab="find" class="active"><span class="num">2</span> Find a part</button>
+  <button data-tab="inbox"><span class="num">3</span> Inbox <span id="inbox-badge" class="badge" hidden></span></button>
+</nav>
+
+<main>
+  <!-- 1. Take in a car -->
+  <section id="tab-intake" class="tab">
+    <h1>A trade-in arrived. Save its good parts.</h1>
+    <form id="vehicle-form" class="hero">
+      <input name="vin" required maxlength="17" placeholder="Trade-in VIN" autocomplete="off">
+      <input name="mileage_km" type="number" min="0" placeholder="Km (optional)" class="short">
+      <button type="submit">Add car</button>
+      <div id="vehicle-msg" class="hint"></div>
+      <div id="vehicle-extra" class="extra" hidden>
+        <input name="year" type="number" placeholder="Year">
+        <input name="make" placeholder="Make">
+        <input name="model" placeholder="Model">
+        <input name="engine" placeholder="Engine, e.g. 2.0L 4-cyl turbo">
+      </div>
+    </form>
+    <div id="add-parts"></div>
+    <details class="more" id="stock-details">
+      <summary>Our parts in stock</summary>
+      <p class="hint">Ticked parts are visible to partner dealerships. Prices start as an estimate (a share of the new price, by condition). Type your real price to change it.</p>
+      <div id="ourstock"></div>
+    </details>
+    <details class="more">
+      <summary>Trade-in cars</summary>
+      <div id="vehicles"></div>
+    </details>
+  </section>
+
+  <!-- 2. Find a part -->
+  <section id="tab-find" class="tab active">
+    <h1>A car needs a repair. Find a used part first.</h1>
+    <form id="find-form" class="hero">
+      <input name="vin" maxlength="17" placeholder="Customer car VIN" autocomplete="off">
+      <select name="category" id="category" required></select>
+      <button type="submit">Find part</button>
+      <div id="find-vin-msg" class="hint"></div>
+      <details class="inline">
+        <summary>No VIN? Enter the car instead</summary>
+        <div class="extra">
+          <input name="year" type="number" placeholder="Year">
+          <input name="make" placeholder="Make">
+          <input name="model" placeholder="Model">
+          <input name="engine" placeholder="Engine, e.g. 2.0L 4-cyl turbo">
+        </div>
+      </details>
+    </form>
+    <div id="results"></div>
+    <details class="more" id="market-details">
+      <summary>Browse parts partner dealers are sharing</summary>
+      <div id="market"></div>
+    </details>
+  </section>
+
+  <!-- 3. Inbox -->
+  <section id="tab-inbox" class="tab">
+    <h1>Requests and orders</h1>
+    <div id="incoming"></div>
+    <div id="orders"></div>
+    <details class="more">
+      <summary>Supplier ads report</summary>
+      <div id="ads"></div>
+    </details>
+  </section>
+</main>
+
+<footer>
+  <span id="status"></span> · <button id="reset-demo" class="link">Reset demo data</button>
+</footer>
+
+<div id="guide"></div>
+<dialog id="modal"><div id="modal-body"></div></dialog>
+<script src="/static/app.js"></script>
+<script src="/static/guide.js"></script>
+</body>
+</html>
