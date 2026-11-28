@@ -73,6 +73,10 @@ class Orchestrator:
     async def reject(self, action_id: str, reason: str) -> Action:
         return self._decide(action_id, "rejected", reason)
 
+    @property
+    def parts_mcp_connected(self) -> bool:
+        return self._mcp.connected
+
     def list_actions(self, status: str | None = None) -> list[Action]:
         return self.ctx.repos.actions.list(status)
 
