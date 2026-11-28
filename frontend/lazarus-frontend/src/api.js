@@ -1,0 +1,47 @@
+// Thin client for the Lazarus API (backend/). Every path is under /api.
+
+async function request(method, path, body) {
+  const res = await fetch(`/api${path}`, {
+    method,
+    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  })
+  const data = await res.json().catch(() => null)
+  if (!res.ok) {
+    const detail = data?.detail
+    throw new Error(
+      typeof detail === 'string' ? detail : detail ? JSON.stringify(detail) : `HTTP ${res.status}`,
+    )
+  }
+  return data
+}
+
+const get = (path) => request('GET', path)
+const post = (path, body) => request('POST', path, body)
+
+export const api = {
+  health: () => get('/health'),
+  config: () => get('/config'),
+  reset: () => post('/reset'),
+
+  leads: () => get('/leads'),
+  lead: (id) => get(`/leads/${id}`),
+  services: () => get('/service-requests'),
+  inventory: () => get('/inventory'),
+
+  // `wait=true`: resolve after the workflow (and follow-up events) finish.
+  scanLeads: () => post('/leads/scan?wait=true'),
+  revive: (leadId) => post(`/leads/${leadId}/revive?wait=true`),
+  reply: (leadId, text) => post(`/leads/${leadId}/replies?wait=true`, { text }),
+  partsDelayed: (serviceId) => post(`/service-requests/${serviceId}/delayed?wait=true`),
+
+  actions: (status) => get(`/actions${status ? `?status=${status}` : ''}`),
+  approve: (id) => post(`/actions/${id}/approve`),
+  reject: (id, reason) => post(`/actions/${id}/reject`, { reason }),
+
+  activity: (since) => get(`/activity?since=${since}`),
+
+  startCall: (serviceId) => post('/calls', { service_id: serviceId }),
+  sayToCall: (callId, text) => post(`/calls/${callId}/messages`, { text }),
+  endCall: (callId) => post(`/calls/${callId}/end`),
+}

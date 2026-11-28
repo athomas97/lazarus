@@ -1,0 +1,8 @@
+{
+  "temporary": true,
+  "note": "Fictional demo data. Mirrors the Parts MCP server's simulated orders.",
+  "records": [
+    {"service_id": "S102", "customer_id": "C002", "vehicle": {"year": 2019, "make": "Fiat", "model": "500X"}, "part_number": "P205", "description": "Turbocharger replacement", "days_waiting": 19, "repair_quote_total": 3400, "status": "waiting_on_parts"},
+    {"service_id": "S104", "customer_id": "C007", "vehicle": {"year": 2017, "make": "Subaru", "model": "Outback"}, "part_number": "P330", "description": "Transmission control module replacement", "days_waiting": 14, "repair_quote_total": 2650, "status": "waiting_on_parts"}
+  ]
+}

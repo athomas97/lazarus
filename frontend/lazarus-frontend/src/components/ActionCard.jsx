@@ -1,0 +1,194 @@
+import { useState } from 'react'
+import { ACTION_LABELS, money, time, vehicleName } from '../format.js'
+import { AsyncButton, Pill } from './common.jsx'
+
+const STATUS_TONE = { pending_approval: 'accent', approved: 'good', rejected: 'muted' }
+const STATUS_LABEL = { pending_approval: 'Awaiting approval', approved: 'Approved', rejected: 'Rejected' }
+
+function Vehicles({ ids, inventory }) {
+  if (!ids?.length) return null
+  return (
+    <ul className="vehicle-list">
+      {ids.map((id) => {
+        const v = inventory[id]
+        return (
+          <li key={id}>
+            <span className="mono">{id}</span> {v ? `${vehicleName(v)} · ${money(v.price)}` : '(not in inventory)'}
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
+function Recommendation({ action, inventory }) {
+  const r = action.recommendation
+  if (!r) return null
+  switch (action.type) {
+    case 'parts_recovery': {
+      const source =
+        r.source_type === 'donor_vehicle'
+          ? `Donor vehicle ${r.donor_vehicle_id}`
+          : `Supplier ${r.supplier_id} (${r.source_type === 'supplier_aftermarket' ? 'aftermarket' : 'new OEM'})`
+      return (
+        <div className="rec">
+          <div className="stats">
+            <div className="stat">
+              <span className="stat-value">{r.estimated_days_saved}</span>
+              <span className="stat-label">days sooner</span>
+            </div>
+            <div className="stat">
+              <span className="stat-value">{money(r.estimated_savings)}</span>
+              <span className="stat-label">saved on the part</span>
+            </div>
+            <div className="stat">
+              <span className="stat-value">{r.eta_days}d</span>
+              <span className="stat-label">ETA · {money(r.cost)}</span>
+            </div>
+          </div>
+          <p className="rec-line">
+            <strong>{source}</strong> in {r.location?.city}, {r.location?.region} · part{' '}
+            <span className="mono">{r.part_id}</span> · {r.condition} · basis{' '}
+            <span className="mono">{r.compatibility_basis}</span>
+          </p>
+          <div className="flags">
+            {r.requires_technician_verification && <Pill tone="warn">Technician must verify fitment</Pill>}
+            {r.requires_customer_disclosure && <Pill tone="warn">Disclose used part to customer</Pill>}
+          </div>
+        </div>
+      )
+    }
+    case 'lead_followup':
+      return (
+        <div className="rec">
+          <p className="rec-line">
+            Send by <strong>{r.channel}</strong> · lead is <strong>{r.pulse}</strong>
+          </p>
+          <Vehicles ids={r.vehicle_ids} inventory={inventory} />
+        </div>
+      )
+    case 'tradein_alert':
+      return (
+        <div className="rec">
+          <ul className="reasons">
+            {r.trigger_reasons?.map((x) => (
+              <li key={x}>{x}</li>
+            ))}
+          </ul>
+          <Vehicles ids={r.vehicle_ids} inventory={inventory} />
+        </div>
+      )
+    case 'customer_update':
+      return (
+        <div className="rec">
+          <p className="rec-line">
+            Send by <strong>{r.channel}</strong> · goes with{' '}
+            <span className="mono">{r.related_action_id}</span>
+          </p>
+        </div>
+      )
+    default:
+      return <pre className="mono small">{JSON.stringify(r, null, 2)}</pre>
+  }
+}
+
+function GuardrailReport({ report }) {
+  if (!report?.length) return null
+  return (
+    <div className="guardrails">
+      <h4>Guardrail checks</h4>
+      <ol>
+        {report.map((a) => (
+          <li key={a.attempt} className={a.passed ? 'gr-pass' : 'gr-fail'}>
+            <span className="gr-head">
+              <span aria-hidden="true">{a.passed ? '✓' : '✕'}</span> Attempt {a.attempt}:{' '}
+              {a.passed ? 'passed' : `caught ${a.caught.length}`}
+            </span>
+            {a.caught.length > 0 && (
+              <ul>
+                {a.caught.map((c) => (
+                  <li key={c}>{c}</li>
+                ))}
+              </ul>
+            )}
+          </li>
+        ))}
+      </ol>
+    </div>
+  )
+}
+
+export default function ActionCard({ action, inventory, onApprove, onReject, onError }) {
+  const [rejecting, setRejecting] = useState(false)
+  const [reason, setReason] = useState('')
+  const pending = action.status === 'pending_approval'
+  return (
+    <article className={`card action action-${action.type}`}>
+      <header className="action-head">
+        <div className="action-title">
+          <span className="mono action-id">{action.action_id}</span>
+          <h3>{ACTION_LABELS[action.type] ?? action.type}</h3>
+          {Object.entries(action.entity).map(([k, v]) => (
+            <span key={k} className="chip mono" title={k}>
+              {v}
+            </span>
+          ))}
+        </div>
+        <div className="action-meta">
+          <Pill tone={STATUS_TONE[action.status]}>{STATUS_LABEL[action.status]}</Pill>
+          <span className="muted small">
+            {action.agent} · {time(action.created_at)}
+          </span>
+        </div>
+      </header>
+
+      {action.reasoning_summary && <p className="summary">{action.reasoning_summary}</p>}
+      {action.draft_message && <blockquote className="draft">{action.draft_message}</blockquote>}
+      <Recommendation action={action} inventory={inventory} />
+      <GuardrailReport report={action.guardrail_report} />
+
+      {action.decision_reason && <p className="muted small">Reason: {action.decision_reason}</p>}
+
+      {pending && (
+        <footer className="action-foot">
+          {rejecting ? (
+            <form
+              className="reject-form"
+              onSubmit={(e) => {
+                e.preventDefault()
+              }}
+            >
+              <input
+                autoFocus
+                placeholder="Why reject this?"
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+              />
+              <AsyncButton
+                variant="danger"
+                disabled={!reason.trim()}
+                onError={onError}
+                onClick={() => onReject(action.action_id, reason.trim())}
+              >
+                Reject
+              </AsyncButton>
+              <button type="button" className="btn btn-ghost" onClick={() => setRejecting(false)}>
+                Cancel
+              </button>
+            </form>
+          ) : (
+            <>
+              <AsyncButton variant="primary" onError={onError} onClick={() => onApprove(action.action_id)}>
+                Approve
+              </AsyncButton>
+              <button className="btn btn-ghost" onClick={() => setRejecting(true)}>
+                Reject…
+              </button>
+              <span className="muted small">Sending is simulated.</span>
+            </>
+          )}
+        </footer>
+      )}
+    </article>
+  )
+}
