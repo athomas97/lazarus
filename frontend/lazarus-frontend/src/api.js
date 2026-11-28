@@ -28,6 +28,7 @@ export const api = {
   lead: (id) => get(`/leads/${id}`),
   services: () => get('/service-requests'),
   inventory: () => get('/inventory'),
+  morningReport: (employeeId) => get(`/employees/${encodeURIComponent(employeeId)}/morning-report`),
 
   // `wait=true`: resolve after the workflow (and follow-up events) finish.
   scanLeads: () => post('/leads/scan?wait=true'),

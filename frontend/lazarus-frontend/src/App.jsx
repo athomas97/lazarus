@@ -3,6 +3,7 @@ import './App.css'
 import { api } from './api.js'
 import ActivityFeed from './components/ActivityFeed.jsx'
 import CallView from './components/CallView.jsx'
+import MorningBriefing from './components/MorningBriefing.jsx'
 import { ApprovalsView, LeadsView, ServiceView } from './components/Views.jsx'
 import { AsyncButton, Pill } from './components/common.jsx'
 
@@ -20,6 +21,7 @@ function App() {
   const [connected, setConnected] = useState(true)
   const [error, setError] = useState(null)
   const [callServiceId, setCallServiceId] = useState(null)
+  const [demoRevision, setDemoRevision] = useState(0)
   const lastId = useRef(0)
 
   const inventory = useMemo(() => Object.fromEntries(inventoryList.map((v) => [v.vehicle_id, v])), [inventoryList])
@@ -117,6 +119,7 @@ function App() {
               await api.reset()
               lastId.current = 0
               setActivity([])
+              setDemoRevision((revision) => revision + 1)
               await Promise.all([refresh(), loadStatus()])
             }}
           >
@@ -175,7 +178,10 @@ function App() {
             />
           )}
         </main>
-        <ActivityFeed events={activity} connected={connected} />
+        <div className="dashboard-sidebar">
+          {health?.fake && <MorningBriefing key={demoRevision} />}
+          <ActivityFeed events={activity} connected={connected} />
+        </div>
       </div>
     </div>
   )
