@@ -118,9 +118,9 @@ export default function PartsChat({ audienceEnabled, opened, onClose, onReview, 
 
   return (
     <Drawer opened={opened} onClose={onClose} returnFocus={returnFocus} keepMounted position="right" size="min(100vw, 480px)"
-      closeButtonProps={{ 'aria-label': 'Close Ask Lazarus' }}
+      closeButtonProps={{ 'aria-label': 'Close Ask Clippy' }}
       overlayProps={{ style: { pointerEvents: opened ? undefined : 'none' } }}
-      title={<Group gap="sm"><Clippy opened={opened} reducedMotion={reducedMotion} />Ask Lazarus</Group>}
+      title={<Group gap="sm"><Clippy opened={opened} reducedMotion={reducedMotion} />Ask Clippy</Group>}
       transitionProps={{ transition: 'fade', duration: reducedMotion ? 0 : 140 }}>
       <Stack className="assistant-chat" gap="md">
         {errorAlert}

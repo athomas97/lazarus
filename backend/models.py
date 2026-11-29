@@ -290,8 +290,22 @@ class ApiCredential(Base):
 # ---------- connection ----------
 
 BASE_DIR = Path(__file__).parent          # the folder models.py lives in (backend/)
-DB_PATH = BASE_DIR / "lazarus.db"         # always backend/lazarus.db
-DATABASE_URL = os.environ.get("DATABASE_URL") or f"sqlite:///{DB_PATH}"     # swap for postgresql+psycopg://user:pass@host/db later
+
+
+def _database_url() -> str:
+    """One shared database for the team tables and the parts-reuse pr_ tables.
+    DATABASE_URL wins (relative sqlite paths resolve from the repo root, like parts-reuse);
+    otherwise backend/lazarus.db. Swap for postgresql+psycopg://user:pass@host/db later."""
+    url = (os.environ.get("DATABASE_URL") or "").strip()
+    if not url:
+        return f"sqlite:///{(BASE_DIR / 'lazarus.db').as_posix()}"
+    if url.startswith("sqlite:///") and not Path(url[len("sqlite:///"):]).is_absolute():
+        return f"sqlite:///{(BASE_DIR.parent / url[len('sqlite:///'):]).resolve().as_posix()}"
+    return url
+
+
+DATABASE_URL = _database_url()
+DB_PATH = DATABASE_URL.removeprefix("sqlite:///")
 engine = create_engine(DATABASE_URL, echo=False)
 SessionLocal = sessionmaker(bind=engine)
 

@@ -21,6 +21,8 @@ Set `LAZARUS_API_URL` to proxy to a different API, and `VITE_USE_POLLING=1` for 
 | **Service call** | Chat as the customer with the voice agent. Messages go to the voice session as text input, and its spoken replies appear as transcripts. When the call ends, the transcript check result and any actions created are shown. |
 | **Agent activity** (right) | A live feed of every event, AI call, tool call, guardrail check and action, polled from `/api/activity`. |
 
+**Parts reuse** (left menu) shows the parts reuse app in an iframe (`VITE_PARTS_REUSE_URL`, default port 8090 on the same host, with `?embed=1` to hide its brand header). **Ask Clippy** opens the staff chat (`PartsChat.jsx`) from the header or the floating button on every page.
+
 ## Code
 
 | File | Contents |

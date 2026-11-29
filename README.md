@@ -13,7 +13,8 @@ Every AI output passes plain-code guardrails and waits for a human to approve it
 | [`parts-mcp/`](parts-mcp/) | Read-only Parts MCP server (FastMCP, simulated data) |
 | [`orchestrator/`](orchestrator/) | Event loop, agents, guardrails, pluggable OpenAI-compatible text and voice backends |
 | [`backend/`](backend/) | FastAPI REST + WebSocket API over the orchestrator |
-| [`frontend/lazarus-frontend/`](frontend/lazarus-frontend/) | React dashboard: approvals, leads, service, voice-call chat, live agent activity |
+| [`frontend/lazarus-frontend/`](frontend/lazarus-frontend/) | React console: today's briefing, leads, service, approvals, staff phone calls, parts reuse, Ask Clippy chat |
+| [`parts-reuse/`](parts-reuse/) | Parts reuse: decode a trade-in VIN, match its parts to open repairs, share parts with other dealerships |
 
 ## Run it with Docker
 
@@ -22,13 +23,14 @@ Every AI output passes plain-code guardrails and waits for a human to approve it
 ```sh
 docker compose -f compose.demo.yaml up --build
 # open http://localhost:8080   (LAZARUS_DEMO_PORT=9000 to change the port)
+# parts reuse http://localhost:8090   (LAZARUS_PARTS_PORT to change)
 ```
 
 **Dev:** hot reload for the API, the orchestrator, the Parts server data and the UI.
 
 ```sh
 docker compose -f compose.dev.yaml up --build
-# UI http://localhost:5173 · API docs http://localhost:8000/docs · Parts MCP http://localhost:8001/mcp
+# UI http://localhost:5173 · API docs http://localhost:8000/docs · Parts MCP http://localhost:8001/mcp · Parts reuse http://localhost:8002
 ```
 
 Both stacks run on **fake AI backends** by default: scripted, deterministic and keyless, which is ideal for demos.
@@ -45,24 +47,39 @@ The `.env` file is read at runtime and never baked into an image. Compose always
 
 | Stack | Services |
 |---|---|
-| dev | `parts-mcp` (:8001), `api` (:8000, uvicorn `--reload`), `web` (:5173, Vite) |
-| demo | `parts-mcp` (internal only), `app` (:8080: API + built frontend) |
+| dev | `parts-mcp` (:8001), `api` (:8000, uvicorn `--reload`), `web` (:5173, Vite), `parts-reuse` (:8002, `--reload`) |
+| demo | `parts-mcp` (internal only), `app` (:8080: API + built frontend), `parts-reuse` (:8090) |
+
+The API and parts reuse share one SQLite database (`DATABASE_URL=sqlite:////data/lazarus.db` on the `lazarus-data` volume). The team tables and the parts-reuse `pr_` tables live in that one file. Outside Docker, every project defaults to `backend/lazarus.db`.
 
 ## Demo script
 
-1. **Leads → Run pulse scan.**
+The console has a left menu (Today, Leads, Service, Approvals, Calls, Parts reuse), a theme switcher, and **Ask Clippy**, a pop-up staff chat that opens from the header or the floating button (bottom right) on every page. The demo is for one employee: the general manager. **Reset demo** is in the ⋯ menu.
+
+1. **Today:** the morning briefing shows the top priority (Maria's repair) and what else needs attention. Open **Ask Clippy** and ask "Need a driver-side window regulator for a 2018 Alfa Romeo Giulia" (it checks the shared database).
+2. **Leads → Run pulse scan.**
    - Jake (L001) is *flatlining*. The agent first pitches the F-150 he asked about.
    - The guardrail catches that it's **sold**, and the agent retries with the available 2022 F-150.
    - Sam (L002) opted out, so he never gets a draft.
-2. **Leads → reply "Saturday?"** as Jake. His lead is tagged **hot**.
-3. **Service → Parts delayed** for Maria (S102).
+3. **Service → Maria → Parts delayed.**
    - The parts agent asks the Parts MCP server and finds donor vehicle **V008** in Calgary: **7 days sooner, $630 saved**.
-   - It drafts an SMS customer update.
-   - The trade-in rule fires because of the $3,400 quote.
-4. **Service call:** chat as Maria. The voice agent says it's an AI and answers using tool results only. When the call ends, its transcript is checked.
-5. **Approvals:** approve or reject each item. The right-hand panel streams every AI call, tool call and guardrail check.
+   - It drafts an SMS customer update, and the trade-in rule fires because of the $3,400 quote.
+4. **Approvals:** approve or reject each draft and read its guardrail checks. Nothing is sent without approval, and sending is simulated.
+5. **Calls → Secretary:** Clippy phones the general manager with the briefing. It is simulated unless `LAZARUS_TELEPHONY=twilio` (see [`orchestrator/README.md`](orchestrator/README.md)).
+6. **Parts reuse:** the parts reuse app with its own three steps (take in a car, find a part, inbox) and its own tour. It needs the parts reuse service running (both Docker stacks start it).
 
-**Reset demo** (top right) reloads the fixtures.
+The briefing, Ask Clippy, the parts lookup and customer drafts read the demo records and the shared database, so they work with the demo AI (`LAZARUS_FAKE=1`) and with live models alike. The older scripted console is still available at `/?demo=mock`.
+
+### Demo data
+
+There are two demo datasets, and they tell the same stories with different cars:
+
+| | Console demo (above) | Shared database |
+|---|---|---|
+| Source | `orchestrator/orchestrator/fixtures/*.json` and `parts-mcp/parts/data/*.json` | `backend/seeds.py` (+ parts-reuse `pr_` tables) |
+| Used by | Leads, Service, Approvals and the call simulator | Parts chat (`/api/parts`), parts reuse |
+| Jake | Asked about the 2021 F-150 (V102, sold), offered the 2022 F-150 (V103) | Asked about the 2022 F-150 (sold an hour ago), offered the 2021 F-150 |
+| Maria | 2019 Fiat 500X, turbocharger (P205); donor V008 in Calgary is 7 days sooner and saves $630 | 2017 Alfa Romeo Giulia, window regulator; donor part on our lot for $120 instead of $410 from Italy |
 
 ## Run it without Docker
 

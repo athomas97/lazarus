@@ -79,9 +79,22 @@ class PartsChatAnswer(PartsAnswer):
     interpreted_by: Literal["nemotron", "catalog"]
 
 
+def inventory_database_path() -> Path:
+    """Shared team database. Same lookup as backend/models.py and parts-reuse/app/config.py:
+    LAZARUS_DATABASE_PATH (legacy override), then DATABASE_URL (sqlite:///...), then backend/lazarus.db."""
+    backend_dir = Path(__file__).resolve().parents[1]
+    if explicit := os.environ.get("LAZARUS_DATABASE_PATH"):
+        return Path(explicit).resolve()
+    url = (os.environ.get("DATABASE_URL") or "").strip()
+    if url.startswith("sqlite:///"):
+        raw = Path(url.removeprefix("sqlite:///"))
+        # Relative sqlite URLs resolve from the repo root, matching parts-reuse.
+        return (raw if raw.is_absolute() else backend_dir.parent / raw).resolve()
+    return backend_dir / "lazarus.db"
+
+
 def inventory_connection() -> sqlite3.Connection:
-    default = Path(__file__).resolve().parents[1] / "lazarus.db"
-    path = Path(os.environ.get("LAZARUS_DATABASE_PATH", default)).resolve()
+    path = inventory_database_path()
     db = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=2)
     db.row_factory = sqlite3.Row
     return db

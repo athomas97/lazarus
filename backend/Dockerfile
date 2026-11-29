@@ -33,7 +33,10 @@ RUN uv pip install --system -r requirements.txt "httpx>=0.27" && python seeds.py
 
 # ---------------------------------------------------------------- dev
 FROM base AS dev
-COPY --from=demo-data /app/backend/lazarus.db /app/backend/lazarus.db
+# The seeded database lives in /data so compose can share it with parts-reuse through a named volume
+# (Docker copies it into the empty volume on first start). Without compose, the image copy is used.
+COPY --from=demo-data /app/backend/lazarus.db /data/lazarus.db
+ENV DATABASE_URL=sqlite:////data/lazarus.db
 RUN uv sync --frozen
 ENV LAZARUS_ENV_FILE=/app/orchestrator/.env WATCHFILES_FORCE_POLLING=true
 CMD ["uvicorn", "lazarus_api.app:app_from_env", "--factory", "--host", "0.0.0.0", "--port", "8000", \
@@ -41,7 +44,10 @@ CMD ["uvicorn", "lazarus_api.app:app_from_env", "--factory", "--host", "0.0.0.0"
 
 # ---------------------------------------------------------------- demo
 FROM base AS demo
-COPY --from=demo-data /app/backend/lazarus.db /app/backend/lazarus.db
+# The seeded database lives in /data so compose can share it with parts-reuse through a named volume
+# (Docker copies it into the empty volume on first start). Without compose, the image copy is used.
+COPY --from=demo-data /app/backend/lazarus.db /data/lazarus.db
+ENV DATABASE_URL=sqlite:////data/lazarus.db
 RUN uv sync --frozen --no-dev
 COPY --from=frontend-build /web/dist /app/frontend
 ENV LAZARUS_FRONTEND_DIST=/app/frontend LAZARUS_ENV_FILE=/app/orchestrator/.env

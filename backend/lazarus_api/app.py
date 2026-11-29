@@ -295,14 +295,10 @@ def create_app(factory: OrchestratorFactory | None = None, *, fake: bool = False
 
     @app.get("/api/service-requests/{service_id}/customer-draft")
     def preview_customer_draft(service_id: str):
-        if not state.fake:
-            raise HTTPException(404, "Demo customer drafts unavailable.")
         return drafts.preview_service_draft(orch().ctx, service_id)
 
     @app.post("/api/service-requests/{service_id}/customer-draft", status_code=201)
     async def save_customer_draft(service_id: str, body: drafts.ServiceDraftIn) -> Action:
-        if not state.fake:
-            raise HTTPException(404, "Demo customer drafts unavailable.")
         return drafts.make_draft(orch().ctx, service_id, text=body.text)
 
     @app.post("/api/message-audience/preview")
@@ -322,8 +318,6 @@ def create_app(factory: OrchestratorFactory | None = None, *, fake: bool = False
 
     @app.get("/api/customer-directory")
     def customer_directory(q: str = Query(default="", max_length=80)):
-        if not state.fake:
-            raise HTTPException(404, "Demo customer directory unavailable")
         ctx = orch().ctx
         query = q.strip().casefold()
         digits = re.sub(r"\D", "", query)
@@ -357,8 +351,6 @@ def create_app(factory: OrchestratorFactory | None = None, *, fake: bool = False
 
     @app.get("/api/parts")
     def parts_lookup(filters: PartsSearch = Query()) -> PartsAnswer:
-        if not state.fake:
-            raise HTTPException(404, "Demo parts lookup unavailable")
         try:
             return search_parts(filters)
         except sqlite3.Error:
@@ -366,8 +358,6 @@ def create_app(factory: OrchestratorFactory | None = None, *, fake: bool = False
 
     @app.post("/api/parts/ask")
     async def ask_parts(body: PartsQuestionIn) -> PartsChatAnswer:
-        if not state.fake:
-            raise HTTPException(404, "Demo parts chat unavailable")
         question = body.question.strip()
         context = body.context or ChatContext()
         reference = drafts.SERVICE_ID.search(question)
@@ -438,8 +428,6 @@ def create_app(factory: OrchestratorFactory | None = None, *, fake: bool = False
     @app.get("/api/employees/{employee_id}/morning-report")
     async def morning_report(employee_id: str) -> MorningReport:
         # The seeded employee ID is for the demo, not an authentication credential.
-        if not state.fake:
-            raise HTTPException(404, "Demo report unavailable")
         report = await generate_morning_report(
             orch().ctx,
             employee_id,
@@ -569,23 +557,17 @@ def create_app(factory: OrchestratorFactory | None = None, *, fake: bool = False
     async def approve(action_id: str, body: drafts.DraftDecision | None = None):
         action = orch().ctx.repos.actions.get(action_id)
         if action and action.agent == drafts.AGENT:
-            if not state.fake:
-                raise HTTPException(404, "Demo customer drafts unavailable.")
             drafts.get_draft(orch().ctx, action_id, body.revision if body else None)
             drafts.validate_delivery(orch().ctx, action)
         return await decide(orch().approve, action_id)
 
     @app.patch("/api/actions/{action_id}/draft")
     async def edit_customer_draft(action_id: str, body: drafts.DraftChange, regenerate: bool = False) -> Action:
-        if not state.fake:
-            raise HTTPException(404, "Demo customer drafts unavailable.")
         ctx = orch().ctx
         return drafts.edit_draft(ctx, drafts.get_draft(ctx, action_id, body.revision), body.text, regenerate=regenerate)
 
     @app.post("/api/actions/{action_id}/send")
     async def send_customer_draft(action_id: str, body: drafts.DraftDecision) -> Action:
-        if not state.fake:
-            raise HTTPException(404, "Demo customer drafts unavailable.")
         ctx = orch().ctx
         return drafts.simulate_send(ctx, drafts.get_draft(ctx, action_id, body.revision))
 
@@ -711,7 +693,7 @@ def create_app(factory: OrchestratorFactory | None = None, *, fake: bool = False
             def console_page():
                 return FileResponse(index)
 
-            for page in ("today", "leads", "service", "approvals", "calls"):
+            for page in ("today", "leads", "service", "approvals", "calls", "parts"):
                 app.add_api_route(f"/{page}", console_page, methods=["GET"], include_in_schema=False)
         app.mount("/", StaticFiles(directory=dist, html=True), name="frontend")
 

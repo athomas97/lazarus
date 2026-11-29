@@ -339,7 +339,7 @@ def test_service_message_composer_rechecks_contact_permission_on_save(client):
 def test_console_page_paths_serve_frontend_without_catching_unknown_api(tmp_path):
     (tmp_path / "index.html").write_text("<title>Lazarus</title>", encoding="utf-8")
     with TestClient(create_app(_factory, fake=True, frontend_dist=str(tmp_path))) as client:
-        for page in ("today", "leads", "service", "approvals", "calls"):
+        for page in ("today", "leads", "service", "approvals", "calls", "parts"):
             response = client.get(f"/{page}", follow_redirects=False)
             assert response.status_code == 200 and response.text == "<title>Lazarus</title>"
         assert client.get("/api/unknown").status_code == 404
@@ -461,3 +461,14 @@ def test_briefing_sms_preview_does_not_send_and_confirmation_is_one_time(monkeyp
         assert client.post("/api/briefing-sms", json=payload, headers=headers).status_code == 202
         assert client.post("/api/briefing-sms", json=payload, headers=headers).status_code == 409
         assert sent == [("+16045550123", preview["text"])]
+
+
+def test_briefing_and_chat_also_work_with_live_backends(inventory_db):
+    """Live mode (LAZARUS_FAKE=0) only swaps the AI backends; the briefing, parts lookup and chat stay on."""
+    with TestClient(create_app(_factory, fake=False)) as live:
+        assert live.get("/api/health").json()["fake"] is False
+        assert live.get("/api/employees/E001/morning-report").status_code == 200
+        lookup = live.get("/api/parts", params={"part": "window regulator", "year": 2018, "make": "Alfa Romeo", "model": "Giulia"})
+        assert lookup.status_code == 200 and lookup.json()["status"] == "available"
+        chat = live.post("/api/parts/ask", json={"question": "Hi whats good"})
+        assert chat.status_code == 200 and chat.json()["answer"]

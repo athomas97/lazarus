@@ -113,7 +113,8 @@ export default function Today({ loads, reportRevision, leads, services, actions,
   const [report, setReport] = useState(null)
   const [reportError, setReportError] = useState(false)
   const [request, setRequest] = useState(0)
-  const canBrief = loads.fake === true
+  // The briefing reads the demo records, so it works with demo and live AI alike.
+  const canBrief = true
   const isReady = loads.ready
   const { connected } = loads
 

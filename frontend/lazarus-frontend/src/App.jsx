@@ -7,7 +7,7 @@ import {
 import { useReducedMotion } from '@mantine/hooks'
 import {
   IconActivity, IconClipboardCheck, IconDots, IconHeartbeat, IconLayoutDashboard,
-  IconPalette, IconPhone, IconTool,
+  IconMessageChatbot, IconPalette, IconPhone, IconRecycle, IconTool,
 } from '@tabler/icons-react'
 import './App.css'
 import './Workspace.css'
@@ -29,7 +29,13 @@ const NAV = [
   { id: 'service', label: 'Service', Icon: IconTool },
   { id: 'approvals', label: 'Approvals', Icon: IconClipboardCheck },
   { id: 'calls', label: 'Calls', Icon: IconPhone },
+  { id: 'parts', label: 'Parts reuse', Icon: IconRecycle },
 ]
+
+// The parts reuse app runs as its own service (compose.demo: :8090, compose.dev: :8002) and keeps its own
+// three steps (take in a car, find a part, inbox). ?embed=1 hides its brand header.
+const PARTS_REUSE_URL =
+  import.meta.env.VITE_PARTS_REUSE_URL || `${window.location.protocol}//${window.location.hostname}:8090`
 
 const emptyData = { actions: [], leads: [], services: [], inventoryList: [] }
 
@@ -229,7 +235,7 @@ function Workspace({ appearance, onAppearance }) {
             </button>
           </Group>
           <Group gap={6} wrap="nowrap">
-            {health?.fake && <Button className="ask-trigger" aria-label="Ask Lazarus" variant="default" leftSection={<Clippy />} onClick={() => { setError(''); setChatOpen(true) }}>Ask Lazarus</Button>}
+            <Button className="ask-trigger" aria-label="Ask Clippy" variant="default" leftSection={<Clippy />} onClick={() => { setError(''); setChatOpen(true) }}>Ask Clippy</Button>
             <Menu position="bottom-end" withinPortal>
               <Menu.Target><ActionIcon className="header-tool" variant="subtle" aria-label={'Theme: ' + APPEARANCES[appearance].label}><IconPalette size={21} aria-hidden="true" /></ActionIcon></Menu.Target>
               <Menu.Dropdown>
@@ -244,7 +250,7 @@ function Workspace({ appearance, onAppearance }) {
               <Menu.Target><ActionIcon className="header-tool" variant="subtle" aria-label="Workspace menu"><IconDots size={21} aria-hidden="true" /></ActionIcon></Menu.Target>
               <Menu.Dropdown>
                 <Menu.Item onClick={() => setDiagnosticsOpen(true)}>System status</Menu.Item>
-                {health?.fake && <Menu.Item color="red" onClick={() => { setError(''); setResetOpen(true) }}>Reset demo</Menu.Item>}
+                <Menu.Item color="red" onClick={() => { setError(''); setResetOpen(true) }}>Reset demo</Menu.Item>
               </Menu.Dropdown>
             </Menu>
           </Group>
@@ -274,6 +280,15 @@ function Workspace({ appearance, onAppearance }) {
             {ready && page === 'leads' && <LeadsWorkspace actions={actions} leads={leads} inventory={inventory} onOpen={openRecord} refresh={refresh} onError={setError} />}
             {ready && page === 'service' && <ServiceWorkspace services={services} onOpen={openRecord} />}
             {ready && page === 'approvals' && <ApprovalsWorkspace actions={actions} filter={approvalFilter} onFilter={setApprovalFilter} onOpen={openRecord} leads={leads} services={services} />}
+            {page === 'parts' && (
+              <Stack gap="sm">
+                <Title order={1}>Parts reuse</Title>
+                <iframe title="Parts reuse" className="parts-frame" src={PARTS_REUSE_URL + '/?embed=1'} />
+                <Text size="sm" c="dimmed">
+                  Not loading? Start the parts reuse service, or <a href={PARTS_REUSE_URL} target="_blank" rel="noreferrer">open it in a new window</a>.
+                </Text>
+              </Stack>
+            )}
             {page === 'calls' && (
               <Stack gap="lg">
                 <Title order={1} id="calls-title" tabIndex={-1}>Calls</Title>
@@ -299,19 +314,24 @@ function Workspace({ appearance, onAppearance }) {
         <Stack gap="lg">
           {errorAlert}
           {selectedLead && <LeadDetail key={selectedLead.lead_id} lead={selectedLead} actions={actions} inventory={inventory} refresh={refresh} onError={setError} />}
-          {selectedService && <ServiceDetail key={selectedService.service_id} service={selectedService} actions={actions} refresh={refresh} onError={setError} onOpen={openRecord} onCall={startServiceCall} onDraftSaved={health?.fake ? (draft) => {
+          {selectedService && <ServiceDetail key={selectedService.service_id} service={selectedService} actions={actions} refresh={refresh} onError={setError} onOpen={openRecord} onCall={startServiceCall} onDraftSaved={(draft) => {
             setData((current) => ({
               ...current, actions: [...current.actions.filter((item) => item.action_id !== draft.action_id), draft],
             }))
             openRecord('approvals', draft.action_id, draft.status)
-          } : undefined} />}
+          }} />}
           {selectedApproval && <ApprovalDetail key={selectedApproval.action_id} action={selectedApproval} inventory={inventory} onCall={startServiceCall} serviceCalls={serviceCalls} refresh={() => refreshApproval(selectedApproval.action_id)} onError={setError} />}
           {record && !selectedLead && !selectedService && !selectedApproval && <Text c="dimmed">This record is no longer available.</Text>}
         </Stack>
       </Drawer>
 
-      {health?.fake && <PartsChat key={demoRevision} audienceEnabled={health.message_audience} opened={chatOpen} onClose={() => { setChatOpen(false); setError('') }}
-        onCall={(id) => { setChatOpen(false); startServiceCall(id) }} onReview={reviewDraft} reducedMotion={reducedMotion} returnFocus={!record} errorAlert={chatOpen ? errorAlert : null} />}
+      <PartsChat key={demoRevision} audienceEnabled={health?.message_audience} opened={chatOpen} onClose={() => { setChatOpen(false); setError('') }}
+        onCall={(id) => { setChatOpen(false); startServiceCall(id) }} onReview={reviewDraft} reducedMotion={reducedMotion} returnFocus={!record} errorAlert={chatOpen ? errorAlert : null} />
+      {!chatOpen && (
+        <button type="button" className="clippy-fab" aria-label="Ask Clippy" onClick={() => { setError(''); setChatOpen(true) }}>
+          <IconMessageChatbot size={22} aria-hidden="true" /> Ask Clippy
+        </button>
+      )}
       <Modal opened={diagnosticsOpen} onClose={() => setDiagnosticsOpen(false)} title="System status"
         closeButtonProps={{ 'aria-label': 'Close system status' }} transitionProps={transitionProps}>
         <Stack gap="sm">
