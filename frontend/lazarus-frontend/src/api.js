@@ -49,6 +49,8 @@ export const api = {
   briefing: (id) => get(`/employees/${encodeURIComponent(id)}/briefing`),
   setCallPreference: (id, changes) => request('PUT', `/employees/${encodeURIComponent(id)}/call-preference`, changes),
   callNow: (id) => post(`/employees/${encodeURIComponent(id)}/call-now?wait=true`),
+  // Starts the call and returns at once with its call_id; poll callLogs() for the result.
+  startCallNow: (id) => post(`/employees/${encodeURIComponent(id)}/call-now`),
   callbacks: () => get('/callbacks'),
   callLogs: () => get('/call-logs'),
   teamStatus: () => get('/team-status'),

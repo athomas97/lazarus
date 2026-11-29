@@ -55,7 +55,7 @@ LAZARUS_BACKEND_<NAME>_VOICE=...                       # required for voice
 LAZARUS_BACKEND_<NAME>_AUDIO_FORMAT=pcm16|g711_ulaw    # voice; default pcm16
 LAZARUS_BACKEND_<NAME>_TIMEOUT_S=30                    # optional
 LAZARUS_BACKEND_<NAME>_MAX_RETRIES=2                   # optional (the SDK's own retries)
-LAZARUS_BACKEND_<NAME>_PROVIDER=openai|fake            # optional; fake = scripted, no key or URL needed
+LAZARUS_BACKEND_<NAME>_PROVIDER=openai|gemini|fake    # optional; gemini = Google's native Gemini Live API (voice only; no BASE_URL, pcm16 only); fake = scripted, no key or URL needed
 ```
 
 - **`text` backends** use OpenAI-compatible chat completions with function calling. Every request sends tools.

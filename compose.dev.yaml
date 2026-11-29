@@ -27,6 +27,7 @@ services:
       PARTS_MCP_COMMAND: ""   # the URL above wins over anything in .env
     ports:
       - "8000:8000"
+      - "8765:8765"   # Twilio media stream (ngrok http 8765)
     volumes:
       - ./backend/lazarus_api:/app/backend/lazarus_api
       - ./orchestrator/orchestrator:/app/orchestrator/orchestrator

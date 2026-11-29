@@ -10,6 +10,7 @@ import { ApprovalsView, LeadsView, ServiceView } from './components/Views.jsx'
 import { AsyncButton, Pill } from './components/common.jsx'
 import Dashboard from './components/console/Dashboard.jsx'
 import Header from './components/console/Header.jsx'
+import DemoCallButton from './components/DemoCallButton.jsx'
 
 const POLL_MS = 1000
 
@@ -108,6 +109,7 @@ function App() {
   return (
     <div className="lz-app live-console">
       <Header tab={tab} onTab={setTab} tabs={tabs} demo={health?.fake ?? false}>
+        <DemoCallButton telephony={config?.telephony} onError={setError} onOpenCalls={() => setTab('secretary')} />
         <AsyncButton
           variant="secondary"
           onError={setError}

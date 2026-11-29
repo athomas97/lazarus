@@ -20,7 +20,7 @@ TEXT_ROUTES = ("LEAD_DRAFT", "PARTS_AGENT", "TRADEIN_DRAFT", "TONE_CHECK", "REPL
 VOICE_ROUTES = ("SERVICE_CALL", "SECRETARY_CALL")
 ROUTE_KINDS: dict[str, str] = {**{r: "text" for r in TEXT_ROUTES}, **{r: "voice" for r in VOICE_ROUTES}}
 KINDS = ("text", "voice")
-PROVIDERS = ("openai", "fake")
+PROVIDERS = ("openai", "gemini", "fake")  # gemini = Google's native Live API (voice only)
 AUDIO_FORMATS = ("pcm16", "g711_ulaw")
 
 # variable -> (Settings field, type, minimum)
@@ -51,7 +51,7 @@ class ConfigError(Exception):
 class BackendConfig(BaseModel):
     name: str
     kind: Literal["text", "voice"]
-    provider: Literal["openai", "fake"]
+    provider: Literal["openai", "gemini", "fake"]
     base_url: str | None
     api_key: SecretStr | None
     model: str
@@ -150,13 +150,15 @@ def load_settings(env: Mapping[str, str]) -> Settings:
             problems.append(f"{p}KIND must be 'text' or 'voice'")
         provider = (get(p + "PROVIDER") or "openai").lower()
         if provider not in PROVIDERS:
-            problems.append(f"{p}PROVIDER must be 'openai' or 'fake'")
+            problems.append(f"{p}PROVIDER must be 'openai', 'gemini' or 'fake'")
+        if provider == "gemini" and kind == "text":
+            problems.append(f"{p}PROVIDER 'gemini' is voice-only; for Gemini text use PROVIDER=openai with Google's OpenAI-compatible BASE_URL")
         model = get(p + "MODEL")
         if model is None:
             problems.append(f"{p}MODEL is missing")
         base_url, api_key = get(p + "BASE_URL"), get(p + "API_KEY")
         if provider != "fake":
-            if base_url is None:
+            if base_url is None and provider != "gemini":  # the native SDK needs no URL
                 problems.append(f"{p}BASE_URL is missing")
             if api_key is None:
                 problems.append(f"{p}API_KEY is missing")
@@ -168,6 +170,8 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         audio_format = get(p + "AUDIO_FORMAT") or "pcm16"
         if audio_format not in AUDIO_FORMATS:
             problems.append(f"{p}AUDIO_FORMAT must be 'pcm16' or 'g711_ulaw'")
+        elif provider == "gemini" and audio_format != "pcm16":
+            problems.append(f"{p}AUDIO_FORMAT must be 'pcm16' for PROVIDER gemini (phone audio is converted for it)")
         if len(problems) == before:
             backends[name] = BackendConfig(
                 name=name,

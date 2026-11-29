@@ -31,6 +31,9 @@ class ToolCall:
     name: str
     arguments: dict[str, Any] | None  # None if the model sent invalid JSON
     raw_arguments: str = ""
+    # Provider-specific data that must be echoed back with the tool call, e.g. Gemini 3's
+    # `extra_content.google.thought_signature`, without which the next request is rejected.
+    extra_content: dict[str, Any] | None = None
 
 
 @dataclass
@@ -50,6 +53,7 @@ class ChatResult:
                         "name": tc.name,
                         "arguments": tc.raw_arguments or json.dumps(tc.arguments or {}),
                     },
+                    **({"extra_content": tc.extra_content} if tc.extra_content else {}),
                 }
                 for tc in self.tool_calls
             ]

@@ -54,3 +54,17 @@ async def test_provider_errors_name_the_backend_only():
     assert "main" in str(exc.value) and "401" in str(exc.value)
     assert KEYS["MAIN"] not in str(exc.value)
     assert exc.value.__cause__ is None and exc.value.__suppress_context__
+
+
+async def test_provider_extra_content_is_echoed_back():
+    """Gemini 3 tool calls carry extra_content.google.thought_signature that must be sent back unchanged."""
+    sig = {"google": {"thought_signature": "sig-abc"}}
+
+    def handler(request):
+        return httpx2.Response(200, json=completion({"content": None, "tool_calls": [
+            {"id": "call_1", "type": "function", "extra_content": sig,
+             "function": {"name": "get_vehicle", "arguments": "{}"}}]}))
+
+    result = await backend_with(handler).chat([{"role": "user", "content": "hi"}], tools=[TOOL])
+    assert result.tool_calls[0].extra_content == sig
+    assert result.assistant_message()["tool_calls"][0]["extra_content"] == sig

@@ -1176,3 +1176,33 @@ select {
   border-left-color: var(--alert);
   background: var(--alert-soft);
 }
+
+/* ---------- demo phone call button ---------- */
+.demo-call {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.demo-call-good {
+  color: var(--good);
+  font-weight: 600;
+}
+.demo-call-warn {
+  color: var(--warn);
+  font-weight: 600;
+}
+.demo-call-alert {
+  color: var(--alert);
+  font-weight: 600;
+}
+
+.link-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}

@@ -1,8 +1,9 @@
 """Outbound calls through Twilio, with call audio bridged to a SecretaryCall over a Media Streams WebSocket.
 
 Flow:
-  1. REST: create a call to the employee. Inline TwiML `<Connect><Stream url=wss://PUBLIC/...>` points Twilio at our
-     WebSocket, so no HTTP webhook is needed. A one-time, unguessable call_id travels as a stream parameter.
+  1. REST: create a call to the employee with Url=https://PUBLIC/twiml?call_id=... (Twilio POSTs to it). That endpoint, on the
+     same port as the WebSocket, returns TwiML `<Connect><Stream url=wss://PUBLIC/...>` pointing Twilio at our
+     WebSocket. (Inline `Twiml` is rejected by trial accounts.) A one-time call_id travels as a stream parameter.
   2. When the employee answers, Twilio connects the WebSocket and sends `start`. Only then do we open the voice
      session (an unanswered ring costs nothing).
   3. Audio is bridged both ways (µ-law 8 kHz). Backend set to g711_ulaw: passthrough. Otherwise: converted.
@@ -17,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -37,6 +39,7 @@ RING_TIMEOUT_S = 45  # how long to wait for the employee to pick up
 STATUS_POLL_S = 3
 GOODBYE_DRAIN_S = 8  # max wait for the goodbye audio to finish playing before hanging up
 WS_PATH = "/twilio-media"
+TWIML_PATH = "/twiml"
 NO_ANSWER_STATUSES = {"busy", "no-answer", "canceled"}
 
 
@@ -66,9 +69,13 @@ class TwilioTelephony:
         self.passthrough = backend_audio_format == "g711_ulaw"
         self.port = port
         self._pending: dict[str, _Pending] = {}
-        self._server: Server | None = None
+        self._server: asyncio.Server | None = None  # the public front door
+        self._ws_server: Server | None = None  # the WebSocket server behind it
+        self._ws_port = 0
         self._sid = settings.twilio_account_sid.get_secret_value() if settings.twilio_account_sid else ""
-        self.ws_url = (settings.public_base_url or "").replace("https://", "wss://", 1).replace("http://", "ws://", 1) + WS_PATH
+        base = (settings.public_base_url or "").rstrip("/")
+        self.http_url = base
+        self.ws_url = base.replace("https://", "wss://", 1).replace("http://", "ws://", 1) + WS_PATH
 
     # ------------------------------------------------------------ REST (stdlib, off the event loop)
     def _request(self, method: str, path: str, data: dict[str, str] | None = None) -> dict[str, Any]:
@@ -93,17 +100,67 @@ class TwilioTelephony:
     async def _api(self, method: str, path: str, data: dict[str, str] | None = None) -> dict[str, Any]:
         return await asyncio.to_thread(self._request, method, path, data)
 
-    # ------------------------------------------------------------ WebSocket server
+    # ------------------------------------------------------------ media port: HTTP front door + WebSocket server
     async def ensure_server(self) -> None:
+        """One public port (the one ngrok forwards). A tiny front door answers Twilio's `/twiml` HTTP request itself
+        and passes everything else (the media-stream WebSocket) through to the real WebSocket server."""
         if self._server is None:
-            self._server = await serve(self._handle_ws, "0.0.0.0", self.port, max_size=2**20)
+            self._ws_server = await serve(self._handle_ws, "127.0.0.1", 0, max_size=2**20)
+            self._ws_port = self._ws_server.sockets[0].getsockname()[1]
+            self._server = await asyncio.start_server(self._front_door, "0.0.0.0", self.port)
             self.activity.record("telephony", "voice_session", f"media stream server listening on port {self.port}")
 
+    async def _front_door(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 10)
+        except (asyncio.TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError, ConnectionError):
+            writer.close()
+            return
+        parts = head.split(b"\r\n", 1)[0].decode("latin-1").split(" ")
+        method, target = parts[0], (parts[1] if len(parts) > 1 else "")
+        parsed = urllib.parse.urlsplit(target)
+        if parsed.path == TWIML_PATH and method in ("GET", "POST"):
+            await self._answer_twiml(reader, writer, head, parsed.query)
+            return
+        try:  # not ours: hand the connection, including the bytes already read, to the WebSocket server
+            up_reader, up_writer = await asyncio.open_connection("127.0.0.1", self._ws_port)
+        except OSError:
+            writer.close()
+            return
+        up_writer.write(head)
+        await up_writer.drain()
+        await asyncio.gather(_pipe(reader, up_writer), _pipe(up_reader, writer))
+
+    async def _answer_twiml(self, reader, writer, head: bytes, query: str) -> None:
+        """`/twiml?call_id=...`: the TwiML that connects the call to our media stream.
+
+        Twilio trial accounts reject inline `Twiml` and `Method` ("limited parameter access") but accept a plain `Url`,
+        which Twilio then POSTs to. The call_id is one-use, so a guessed or replayed id gets a 404.
+        """
+        try:
+            m = re.search(rb"(?i)\r\ncontent-length:\s*(\d+)", head)
+            if m and int(m.group(1)):
+                await asyncio.wait_for(reader.readexactly(min(int(m.group(1)), 65536)), 10)  # discard Twilio's form body
+            call_id = (urllib.parse.parse_qs(query).get("call_id") or [""])[0]
+            pending = self._pending.get(call_id)
+            if pending is None or pending.claimed:
+                status, body = "404 Not Found", b"Not found\n"
+            else:
+                status, body = "200 OK", twiml_for(self.ws_url, call_id).encode()
+            writer.write(f"HTTP/1.1 {status}\r\nContent-Type: text/xml\r\nContent-Length: {len(body)}\r\n"
+                         f"Connection: close\r\n\r\n".encode() + body)
+            await writer.drain()
+        except (asyncio.TimeoutError, asyncio.IncompleteReadError, ConnectionError):
+            pass
+        finally:
+            writer.close()
+
     async def aclose(self) -> None:
-        if self._server is not None:
-            self._server.close()
-            await self._server.wait_closed()
-            self._server = None
+        for server in (self._server, self._ws_server):
+            if server is not None:
+                server.close()
+                await server.wait_closed()
+        self._server = self._ws_server = None
 
     async def _handle_ws(self, ws: ServerConnection) -> None:
         pending: _Pending | None = None
@@ -219,9 +276,10 @@ class TwilioTelephony:
         entity = {"call_id": call_id, "employee_id": employee.employee_id}
         sid = None
         try:
+            # Only To/From/Url: trial accounts reject other parameters (inline Twiml, Method, ...).
             created = await self._api("POST", "Calls", {
-                "To": employee.phone, "From": self.s.twilio_from_number or "", "Twiml": twiml_for(self.ws_url, call_id),
-                "Timeout": str(RING_TIMEOUT_S)})
+                "To": employee.phone, "From": self.s.twilio_from_number or "",
+                "Url": f"{self.http_url}{TWIML_PATH}?call_id={urllib.parse.quote(call_id)}"})
             sid = created.get("sid")
             self.activity.record("telephony", "voice_session", f"dialing {employee.first_name}", entity=entity)
             deadline = time.monotonic() + RING_TIMEOUT_S + 15
@@ -234,6 +292,12 @@ class TwilioTelephony:
                     return "no_answer"
                 if status == "failed":
                     return "failed"
+                if status == "completed":  # answered, then Twilio ended it before the audio stream ever connected
+                    self.activity.record(
+                        "telephony", "error",
+                        "the call was answered but ended before the audio stream connected. Twilio's reason is in "
+                        "Console > Monitor > Logs > Errors (look for 31920/31921/12xxx)", entity=entity)
+                    return "failed"
                 try:
                     await asyncio.wait_for(asyncio.shield(pending.done), STATUS_POLL_S)
                 except asyncio.TimeoutError:
@@ -244,3 +308,15 @@ class TwilioTelephony:
             return "failed"
         finally:
             self._pending.pop(call_id, None)
+
+
+async def _pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    """Copy bytes one way until either side closes."""
+    try:
+        while data := await reader.read(65536):
+            writer.write(data)
+            await writer.drain()
+    except (ConnectionError, OSError):
+        pass
+    finally:
+        writer.close()
