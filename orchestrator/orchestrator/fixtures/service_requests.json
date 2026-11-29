@@ -3,6 +3,10 @@
   "note": "Fictional demo data. Mirrors the Parts MCP server's simulated orders.",
   "records": [
     {"service_id": "S102", "customer_id": "C002", "vehicle": {"year": 2019, "make": "Fiat", "model": "500X"}, "part_number": "P205", "description": "Turbocharger replacement", "days_waiting": 19, "repair_quote_total": 3400, "status": "waiting_on_parts"},
-    {"service_id": "S104", "customer_id": "C007", "vehicle": {"year": 2017, "make": "Subaru", "model": "Outback"}, "part_number": "P330", "description": "Transmission control module replacement", "days_waiting": 14, "repair_quote_total": 2650, "status": "waiting_on_parts"}
+    {"service_id": "S104", "customer_id": "C007", "vehicle": {"year": 2017, "make": "Subaru", "model": "Outback"}, "part_number": "P330", "description": "Transmission control module replacement", "days_waiting": 14, "repair_quote_total": 2650, "status": "waiting_on_parts"},
+    {"service_id": "S103", "vehicle": {"year": 2018, "make": "Honda", "model": "Civic"}, "part_number": "P110", "days_waiting": 12, "repair_quote_total": 780, "customer_id": "C009", "description": "Left front brake caliper replacement", "status": "waiting_on_parts"},
+    {"service_id": "S105", "vehicle": {"year": 2019, "make": "Ford", "model": "F-150"}, "part_number": "P412", "days_waiting": 3, "repair_quote_total": 900, "customer_id": "C010", "description": "Alternator replacement", "status": "waiting_on_parts"},
+    {"service_id": "S106", "vehicle": {"year": 2020, "make": "Toyota", "model": "RAV4"}, "part_number": "P518", "days_waiting": 10, "repair_quote_total": 1150, "customer_id": "C011", "description": "Water pump replacement", "status": "waiting_on_parts"},
+    {"service_id": "S107", "vehicle": {"year": 2018, "make": "Hyundai", "model": "Tucson"}, "part_number": "P621", "days_waiting": 8, "repair_quote_total": 720, "customer_id": "C012", "description": "Left headlamp assembly replacement", "status": "waiting_on_parts"}
   ]
 }

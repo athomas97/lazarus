@@ -9,6 +9,7 @@ import asyncio
 import itertools
 import json
 import os
+import re
 import sqlite3
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -16,6 +17,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -206,6 +208,7 @@ def create_app(factory: OrchestratorFactory | None = None, *, fake: bool = False
             c = o.ctx.repos.customers.get(lead.customer_id)
             out.append({
                 **lead.model_dump(mode="json"),
+                "last_reply_text": next((m.text for m in reversed(o.ctx.repos.leads.history(lead.lead_id)) if m.direction == "inbound"), None),
                 "pulse": compute_pulse(lead.last_contacted_at, o.ctx.settings),
                 "days_since_contact": (utcnow() - lead.last_contacted_at).days,
                 "customer": c.model_dump(mode="json") if c else None,
@@ -230,6 +233,43 @@ def create_app(factory: OrchestratorFactory | None = None, *, fake: bool = False
                  "customer": (c.model_dump(mode="json") if (c := o.ctx.repos.customers.get(s.customer_id)) else None)}
                 for s in o.ctx.repos.services.list()]
 
+    @app.get("/api/service-requests/{service_id}/customer-draft")
+    def preview_customer_draft(service_id: str):
+        return drafts.preview_service_draft(orch().ctx, service_id)
+
+    @app.post("/api/service-requests/{service_id}/customer-draft", status_code=201)
+    async def save_customer_draft(service_id: str, body: drafts.ServiceDraftIn) -> Action:
+        return drafts.make_draft(orch().ctx, service_id, text=body.text)
+
+    @app.get("/api/customer-directory")
+    def customer_directory(q: str = Query(default="", max_length=80)):
+        ctx = orch().ctx
+        query = q.strip().casefold()
+        digits = re.sub(r"\D", "", query)
+        results = []
+        for customer in sorted(ctx.repos.customers.list(), key=lambda item: (item.name.casefold(), item.customer_id)):
+            phone = re.sub(r"\D", "", customer.phone or "")
+            name_matches = all(
+                any(word.startswith(token) for word in customer.name.casefold().split())
+                for token in query.split()
+            )
+            phone_matches = bool(digits and re.fullmatch(r"[\d+().\s-]+", query) and digits in phone)
+            if not (name_matches or customer.customer_id.casefold().startswith(query) or phone_matches):
+                continue
+            results.append({
+                "customer_id": customer.customer_id,
+                "name": customer.name,
+                "masked_phone": f"••• {phone[-4:]}" if len(phone) > 4 else None,
+                "repairs": [
+                    {"service_id": repair.service_id, "vehicle": f"{repair.vehicle.year} {repair.vehicle.make} {repair.vehicle.model}"}
+                    for repair in ctx.repos.services.list()
+                    if customer.contactable and repair.customer_id == customer.customer_id
+                ],
+            })
+            if len(results) == 20:
+                break
+        return results
+
     @app.get("/api/inventory")
     async def inventory():
         return [v.model_dump(mode="json") for v in orch().ctx.repos.inventory.list()]
@@ -247,13 +287,44 @@ def create_app(factory: OrchestratorFactory | None = None, *, fake: bool = False
         context = body.context or ChatContext()
         reference = drafts.SERVICE_ID.search(question)
         service_id = reference[0].upper() if reference else context.service_id
+        customer_ref = drafts.CUSTOMER_ID.search(question)
         days = drafts.stated_eta(question)
         if drafts.REQUEST.search(question) or (
-            context.drafting_update and (reference or days is not None)
+            context.drafting_update and (reference or customer_ref or days is not None)
         ):
             days = days if days is not None else context.draft_eta_days
+            if customer_ref:
+                customer_id = customer_ref[0].upper()
+                customer = orch().ctx.repos.customers.get(customer_id)
+                repairs = [
+                    repair for repair in orch().ctx.repos.services.list()
+                    if customer and customer.contactable and repair.customer_id == customer_id
+                ]
+                repair_ids = [repair.service_id for repair in repairs]
+                if reference and reference[0].upper() in repair_ids:
+                    service_id = reference[0].upper()
+                elif not reference and len(repair_ids) == 1:
+                    service_id = repair_ids[0]
+                else:
+                    if not repair_ids:
+                        answer = "No contactable service request was found for that customer."
+                    else:
+                        answer = "Choose a service request for that customer: " + ", ".join(
+                            f"{repair.service_id} ({repair.vehicle.make} {repair.vehicle.model})" for repair in repairs
+                        ) + "."
+                    next_context = context.model_copy(update={
+                        "service_id": None, "draft_customer_id": customer_id,
+                        "drafting_update": True, "draft_eta_days": days,
+                    })
+                    return PartsChatAnswer(status="clarify", answer=answer, context=next_context, interpreted_by="catalog")
+            elif reference and context.draft_customer_id:
+                repair = orch().ctx.repos.services.get(service_id)
+                if not repair or repair.customer_id != context.draft_customer_id:
+                    return PartsChatAnswer(status="clarify", answer="Choose a repair belonging to the selected customer.",
+                                           context=context, interpreted_by="catalog")
             next_context = context.model_copy(update={
                 "service_id": service_id, "drafting_update": True, "draft_eta_days": days,
+                "draft_customer_id": customer_ref[0].upper() if customer_ref else context.draft_customer_id,
             })
             if service_id is None or days is None:
                 question_needed = (
@@ -268,7 +339,7 @@ def create_app(factory: OrchestratorFactory | None = None, *, fake: bool = False
             return PartsChatAnswer(
                 status="available", answer=f"{action.draft_message}\n\nDraft {action.action_id} is ready for review.",
                 action_id=action.action_id, interpreted_by="catalog",
-                context=next_context.model_copy(update={"drafting_update": False, "draft_eta_days": None}),
+                context=next_context.model_copy(update={"drafting_update": False, "draft_eta_days": None, "draft_customer_id": None}),
             )
         key = os.environ.get("OPENROUTER_API_KEY") if env_flag("LAZARUS_PARTS_LIVE_AI") else None
         try:
@@ -411,23 +482,17 @@ def create_app(factory: OrchestratorFactory | None = None, *, fake: bool = False
     async def approve(action_id: str, body: drafts.DraftDecision | None = None):
         action = orch().ctx.repos.actions.get(action_id)
         if action and action.agent == drafts.AGENT:
-            if not state.fake:
-                raise HTTPException(404, "Demo customer drafts unavailable.")
             drafts.get_draft(orch().ctx, action_id, body.revision if body else None)
             drafts.draft_facts(orch().ctx, action.entity["service_id"])
         return await decide(orch().approve, action_id)
 
     @app.patch("/api/actions/{action_id}/draft")
     async def edit_customer_draft(action_id: str, body: drafts.DraftChange, regenerate: bool = False) -> Action:
-        if not state.fake:
-            raise HTTPException(404, "Demo customer drafts unavailable.")
         ctx = orch().ctx
         return drafts.edit_draft(ctx, drafts.get_draft(ctx, action_id, body.revision), body.text, regenerate=regenerate)
 
     @app.post("/api/actions/{action_id}/send")
     async def send_customer_draft(action_id: str, body: drafts.DraftDecision) -> Action:
-        if not state.fake:
-            raise HTTPException(404, "Demo customer drafts unavailable.")
         ctx = orch().ctx
         return drafts.simulate_send(ctx, drafts.get_draft(ctx, action_id, body.revision))
 
@@ -548,6 +613,13 @@ def create_app(factory: OrchestratorFactory | None = None, *, fake: bool = False
     # ------------------------------------------------------------ optional: serve the built frontend
     dist = frontend_dist or os.environ.get("LAZARUS_FRONTEND_DIST")
     if dist and Path(dist).is_dir():
+        index = Path(dist) / "index.html"
+        if index.is_file():
+            def console_page():
+                return FileResponse(index)
+
+            for page in ("today", "leads", "service", "approvals", "calls", "parts"):
+                app.add_api_route(f"/{page}", console_page, methods=["GET"], include_in_schema=False)
         app.mount("/", StaticFiles(directory=dist, html=True), name="frontend")
 
     return app

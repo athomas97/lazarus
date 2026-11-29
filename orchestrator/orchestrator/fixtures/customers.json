@@ -9,6 +9,10 @@
     {"customer_id": "C005", "name": "Noah Fischer", "phone": "+1-555-0105", "email": "noah.f@example.com", "contact_preference": "sms", "opted_out": false},
     {"customer_id": "C006", "name": "Grace Kim", "phone": "+1-555-0106", "email": "grace.k@example.com", "contact_preference": "email", "opted_out": false},
     {"customer_id": "C007", "name": "Priya Natarajan", "phone": "+1-555-0107", "email": "priya.n@example.com", "contact_preference": "email", "opted_out": false},
-    {"customer_id": "C008", "name": "Leo Chen", "phone": "+1-555-0108", "email": "leo.c@example.com", "contact_preference": "sms", "opted_out": false}
+    {"customer_id": "C008", "name": "Leo Chen", "phone": "+1-555-0108", "email": "leo.c@example.com", "contact_preference": "sms", "opted_out": false},
+    {"customer_id": "C009", "name": "Daniel Okafor", "phone": "+1-555-0109", "email": "daniel.okafor@example.com", "contact_preference": "email", "opted_out": false},
+    {"customer_id": "C010", "name": "Tom Becker", "phone": "+1-555-0110", "email": "tom.becker@example.com", "contact_preference": "sms", "opted_out": false},
+    {"customer_id": "C011", "name": "Aisha Rahman", "phone": "+1-555-0111", "email": "aisha.rahman@example.com", "contact_preference": "do_not_contact", "opted_out": true},
+    {"customer_id": "C012", "name": "Liam Chen", "phone": "+1-555-0112", "email": "liam.chen@example.com", "contact_preference": "email", "opted_out": false}
   ]
 }

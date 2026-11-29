@@ -13,7 +13,7 @@ Every AI output passes plain-code guardrails and waits for a human to approve it
 | [`parts-mcp/`](parts-mcp/) | Read-only Parts MCP server (FastMCP, simulated data) |
 | [`orchestrator/`](orchestrator/) | Event loop, agents, guardrails, pluggable OpenAI-compatible text and voice backends |
 | [`backend/`](backend/) | FastAPI REST + WebSocket API over the orchestrator |
-| [`frontend/lazarus-frontend/`](frontend/lazarus-frontend/) | React main page: today's briefing, leads, repairs, approvals, staff phone calls |
+| [`frontend/lazarus-frontend/`](frontend/lazarus-frontend/) | React console: today's briefing, leads, service, approvals, staff phone calls, parts reuse, Ask Clippy chat |
 | [`parts-reuse/`](parts-reuse/) | Parts reuse: decode a trade-in VIN, match its parts to open repairs, share parts with other dealerships |
 
 ## Run it with Docker
@@ -54,24 +54,21 @@ The API and parts reuse share one SQLite database (`DATABASE_URL=sqlite:////data
 
 ## Demo script
 
-The main page has two tabs. **Dealership** is one page with five numbered steps in workflow order (the strip at the top jumps to each). **Parts reuse** shows the parts reuse app with its own three steps (take in a car, find a part, inbox). **Ask Clippy** (bottom right) is a pop-up chat for the employee. A guide card (bottom left) walks through the demo, and **Reset demo data** (bottom of the page) reloads the fixtures. The demo is for one employee: the general manager.
+The console has a left menu (Today, Leads, Service, Approvals, Calls, Parts reuse), a theme switcher, and **Ask Clippy**, a pop-up staff chat that opens from the header or the floating button (bottom right) on every page. The demo is for one employee: the general manager. **Reset demo** is in the ⋯ menu.
 
-1. **Today:** the morning briefing lists what needs you. Open **Ask Clippy** and ask "Need a driver-side window regulator for a Giulia" (it asks for the year, then checks the shared database). Cars in stock and customers are under the expanders.
-2. **Leads → Check all leads.**
+1. **Today:** the morning briefing shows the top priority (Maria's repair) and what else needs attention. Open **Ask Clippy** and ask "Need a driver-side window regulator for a 2018 Alfa Romeo Giulia" (it checks the shared database).
+2. **Leads → Run pulse scan.**
    - Jake (L001) is *flatlining*. The agent first pitches the F-150 he asked about.
    - The guardrail catches that it's **sold**, and the agent retries with the available 2022 F-150.
    - Sam (L002) opted out, so he never gets a draft.
-   - Open **Customer replied?** under Jake and log "Saturday?". His lead is tagged **hot**.
-3. **Repairs & parts → Parts delayed** for Maria (S102).
+3. **Service → Maria → Parts delayed.**
    - The parts agent asks the Parts MCP server and finds donor vehicle **V008** in Calgary: **7 days sooner, $630 saved**.
-   - It drafts an SMS customer update.
-   - The trade-in rule fires because of the $3,400 quote.
-   - **Open parts reuse** switches to the Parts reuse tab (trade-in intake, used-part search, dealer-to-dealer sharing). It needs the parts reuse service running (both Docker stacks start it).
-   - The **call simulator** expander lets staff practice a repair call by typing. The agent says it's an AI and answers using tool results only; the transcript is checked when the call ends.
-4. **Approve:** approve or reject each draft and read its guardrail checks. Nothing is sent without approval, and sending is simulated.
-5. **Phone → Demo phone call:** Clippy phones the general manager with the briefing. It is simulated unless `LAZARUS_TELEPHONY=twilio` (see [`orchestrator/README.md`](orchestrator/README.md)). The expander shows call preferences, team work, callbacks and the call log.
+   - It drafts an SMS customer update, and the trade-in rule fires because of the $3,400 quote.
+4. **Approvals:** approve or reject each draft and read its guardrail checks. Nothing is sent without approval, and sending is simulated.
+5. **Calls → Secretary:** Clippy phones the general manager with the briefing. It is simulated unless `LAZARUS_TELEPHONY=twilio` (see [`orchestrator/README.md`](orchestrator/README.md)).
+6. **Parts reuse:** the parts reuse app with its own three steps (take in a car, find a part, inbox) and its own tour. It needs the parts reuse service running (both Docker stacks start it).
 
-The older dark console is still available at `/?demo=mock` (scripted, no API).
+The briefing, Ask Clippy, the parts lookup and customer drafts read the demo records and the shared database, so they work with the demo AI (`LAZARUS_FAKE=1`) and with live models alike. The older scripted console is still available at `/?demo=mock`.
 
 ### Demo data
 

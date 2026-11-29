@@ -33,6 +33,7 @@ class PartsSearch(BaseModel):
 
 
 class ChatContext(PartsSearch):
+    draft_customer_id: str | None = Field(default=None, max_length=24)
     desk_topic: DeskTopic | None = None
     service_id: str | None = Field(default=None, pattern=r"^S\d{3,}$", max_length=16)
     drafting_update: bool = False

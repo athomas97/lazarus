@@ -93,11 +93,9 @@ function Recommendation({ action, inventory }) {
   }
 }
 
-function GuardrailReport({ report }) {
+function GuardrailReport({ report, collapsed }) {
   if (!report?.length) return null
-  return (
-    <div className="guardrails">
-      <h4>Guardrail checks</h4>
+  const checks = (
       <ol>
         {report.map((a) => (
           <li key={a.attempt} className={a.passed ? 'gr-pass' : 'gr-fail'}>
@@ -115,11 +113,13 @@ function GuardrailReport({ report }) {
           </li>
         ))}
       </ol>
-    </div>
   )
+  return collapsed
+    ? <details className="guardrails"><summary>Guardrail checks</summary>{checks}</details>
+    : <div className="guardrails"><h4>Guardrail checks</h4>{checks}</div>
 }
 
-export default function ActionCard({ action, inventory, onApprove, onReject, onEdit, onSend, onError }) {
+export default function ActionCard({ action, inventory, onApprove, onReject, onEdit, onSend, onError, inDrawer }) {
   const [rejecting, setRejecting] = useState(false)
   const [reason, setReason] = useState('')
   const [editMode, setEditMode] = useState(null)
@@ -127,11 +127,11 @@ export default function ActionCard({ action, inventory, onApprove, onReject, onE
   const pending = action.status === 'pending_approval'
   const staffDraft = action.agent === 'staff_message_draft'
   return (
-    <article id={`approvals-${action.action_id}`} tabIndex={-1} className={`card action action-${action.type}`}>
+    <article id={inDrawer ? undefined : `approvals-${action.action_id}`} tabIndex={-1} className={`card action action-${action.type}${inDrawer ? ' drawer-action' : ''}`}>
       <header className="action-head">
         <div className="action-title">
           <span className="mono action-id">{action.action_id}</span>
-          <h3>{ACTION_LABELS[action.type] ?? action.type}</h3>
+          {!inDrawer && <h3>{ACTION_LABELS[action.type] ?? action.type}</h3>}
           {Object.entries(action.entity).map(([k, v]) => (
             <span key={k} className="chip mono" title={k}>
               {v}
@@ -140,16 +140,16 @@ export default function ActionCard({ action, inventory, onApprove, onReject, onE
         </div>
         <div className="action-meta">
           <Pill tone={STATUS_TONE[action.status]}>{STATUS_LABEL[action.status]}</Pill>
-          <span className="muted small">
+          {!inDrawer && <span className="muted small">
             {action.agent} · {time(action.created_at)}
-          </span>
+          </span>}
         </div>
       </header>
 
       {action.reasoning_summary && <p className="summary">{action.reasoning_summary}</p>}
       {action.draft_message && <blockquote className="draft">{action.draft_message}</blockquote>}
       <Recommendation action={action} inventory={inventory} />
-      <GuardrailReport report={action.guardrail_report} />
+      <GuardrailReport report={action.guardrail_report} collapsed={inDrawer} />
 
       {action.decision_reason && <p className="muted small">Reason: {action.decision_reason}</p>}
 
@@ -224,13 +224,14 @@ export default function ActionCard({ action, inventory, onApprove, onReject, onE
           )}
         </footer>
       )}
-      {staffDraft && action.status === 'approved' && (
+      {action.sent_at && <footer className="action-foot">
+        <Pill tone="good">Sent (simulated) · {new Date(action.sent_at).toLocaleString()}</Pill>
+      </footer>}
+      {staffDraft && action.status === 'approved' && !action.sent_at && (
         <footer className="action-foot">
-          {action.sent_at ? <Pill tone="good">Sent (simulated)</Pill> : (
-            <AsyncButton variant="primary" onError={onError} onClick={() => onSend(action.action_id, action.draft_revision)}>
-              Send (simulated)
-            </AsyncButton>
-          )}
+          <AsyncButton variant="primary" onError={onError} onClick={() => onSend(action.action_id, action.draft_revision)}>
+            Send (simulated)
+          </AsyncButton>
         </footer>
       )}
     </article>

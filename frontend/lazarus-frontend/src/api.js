@@ -24,8 +24,11 @@ export const api = {
   config: () => get('/config'),
   reset: () => post('/reset'),
 
+  customers: (query) => get(`/customer-directory?q=${encodeURIComponent(query)}`),
   leads: () => get('/leads'),
   lead: (id) => get(`/leads/${id}`),
+  previewServiceDraft: (id) => get(`/service-requests/${encodeURIComponent(id)}/customer-draft`),
+  saveServiceDraft: (id, text) => post(`/service-requests/${encodeURIComponent(id)}/customer-draft`, { text }),
   services: () => get('/service-requests'),
   inventory: () => get('/inventory'),
   morningReport: (employeeId) => get(`/employees/${encodeURIComponent(employeeId)}/morning-report`),
