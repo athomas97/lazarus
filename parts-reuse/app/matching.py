@@ -114,7 +114,7 @@ def find_matches(db, target: dict, category: str, home_dealership_id: int, inclu
         "SELECT p.*, v.vin AS donor_vin, v.year, v.make, v.model, v.trim, v.engine, v.mileage_km, "
         "p.dealership_id AS owner_id, d.name AS dealership_name "
         "FROM pr_parts p JOIN pr_vehicles v ON v.id = p.vehicle_id JOIN pr_dealerships d ON d.id = p.dealership_id "
-        f"WHERE p.status = 'available' AND p.group_id IN ({marks})"
+        f"WHERE p.status = 'available' AND COALESCE(p.safety_critical, 0) = 0 AND p.group_id IN ({marks})"
     )
     params: list = list(group_ids)
     if include_network:
@@ -127,10 +127,26 @@ def find_matches(db, target: dict, category: str, home_dealership_id: int, inclu
     for row in db.execute(sql, params).fetchall():
         part = dict(row)
         donor = {k: part[k] for k in ("year", "make", "model", "trim", "engine", "mileage_km")}
+        has_explicit_fit = bool(part.get("fits_make") and part.get("fits_model")
+                                and part.get("fits_year_from") and part.get("fits_year_to"))
         if part["group_id"] in confirmed:
             group, is_possible = confirmed[part["group_id"]], False
         elif part["group_id"] in possible:
             group, is_possible = possible[part["group_id"]], True
+        elif has_explicit_fit:
+            fit_spec = {"fits": [(part["fits_make"], part["fits_model"],
+                                  int(part["fits_year_from"]), int(part["fits_year_to"]))]}
+            if not catalog.fits(fit_spec, target["make"], target["model"], int(target["year"])):
+                continue
+            base_group = catalog.group_by_id(part["group_id"], target["make"])
+            group = {
+                **base_group,
+                "name": part.get("part_name") or base_group["name"],
+                "new_price": float(part["new_oem_price"]) if part.get("new_oem_price") else base_group["new_price"],
+                "generic": False,
+                "fits": fit_spec["fits"],
+            }
+            is_possible = False
         else:  # a part stored without fitment data: same make and model within 2 years only
             if not catalog.same_model(donor, target):
                 continue
@@ -145,6 +161,7 @@ def find_matches(db, target: dict, category: str, home_dealership_id: int, inclu
         results.append({
             "part_id": part["id"],
             "group_id": group["id"],
+            "part_number": part.get("part_number"),
             "part_name": group["name"],
             "condition": part["condition"],
             "price": part["price"],

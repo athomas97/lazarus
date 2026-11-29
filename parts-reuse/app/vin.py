@@ -68,9 +68,17 @@ class VinError(ValueError):
     """Raised when a VIN is not 17 valid characters."""
 
 
+DEMO_VIN_RE = re.compile(r"^DEMO[A-Z0-9]{13}$")
+
+
+def is_demo_vin(vin: str | None) -> bool:
+    """True for synthetic team demo VINs (DEMO...) that should never hit external APIs."""
+    return bool(vin and vin.strip().upper().startswith("DEMO"))
+
+
 def normalize(vin: str) -> str:
     vin = (vin or "").strip().upper()
-    if not VIN_RE.match(vin):
+    if not (VIN_RE.match(vin) or DEMO_VIN_RE.match(vin)):
         raise VinError("A VIN is 17 characters, letters and digits only, never I, O or Q.")
     return vin
 
@@ -82,6 +90,8 @@ def check_digit(vin: str) -> str:
 
 
 def check_digit_ok(vin: str) -> bool:
+    if is_demo_vin(vin):
+        return False
     return vin[8] == check_digit(vin)
 
 
@@ -152,7 +162,7 @@ def decode(db, vin: str) -> dict:
     if row:
         return json.loads(row["payload"])
 
-    decoded = fetch_vpic(vin) if net.online() else None
+    decoded = None if is_demo_vin(vin) else (fetch_vpic(vin) if net.online() else None)
     if decoded is None:
         return offline_decode(vin)  # not cached, so we retry online next time
 

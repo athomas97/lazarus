@@ -42,6 +42,8 @@ STANDARD_PARTS = {
     "engine_computer": ("Engine computer (ECU)", 950, False, True),
     "head_unit": ("Infotainment head unit", 1300, False, True),
     "air_suspension": ("Air suspension strut", 1200, True, False),
+    "window_regulator": ("Window regulator", 410, True, False),
+    "airbag": ("Airbag module", 900, False, False),
 }
 # OEM parts for premium and exotic brands cost more. Multipliers on the mainstream price above.
 PRICE_TIERS = {

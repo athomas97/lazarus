@@ -76,6 +76,14 @@ CREATE TABLE IF NOT EXISTS pr_parts (
     status TEXT NOT NULL DEFAULT 'available' CHECK (status IN ('available','reserved')),
     shared INTEGER NOT NULL DEFAULT 1,
     notes TEXT,
+    part_number TEXT,
+    part_name TEXT,
+    safety_critical INTEGER NOT NULL DEFAULT 0,
+    new_oem_price REAL,
+    fits_make TEXT,
+    fits_model TEXT,
+    fits_year_from INTEGER,
+    fits_year_to INTEGER,
     created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS pr_vin_cache (
@@ -207,14 +215,175 @@ def import_snapshot(conn: sqlite3.Connection, snapshot_path: Path | None = None)
         conn.executemany(sql, [tuple(r.get(c) for c in cols) for r in rows])
 
 
+_PR_PARTS_EXTRA_COLS = (
+    ("part_number", "TEXT"),
+    ("part_name", "TEXT"),
+    ("safety_critical", "INTEGER NOT NULL DEFAULT 0"),
+    ("new_oem_price", "REAL"),
+    ("fits_make", "TEXT"),
+    ("fits_model", "TEXT"),
+    ("fits_year_from", "INTEGER"),
+    ("fits_year_to", "INTEGER"),
+)
+
+
+def _migrate_pr_parts(conn: sqlite3.Connection) -> None:
+    existing = {r["name"] for r in conn.execute("PRAGMA table_info(pr_parts)").fetchall()}
+    for col, ddl in _PR_PARTS_EXTRA_COLS:
+        if col not in existing:
+            conn.execute(f"ALTER TABLE pr_parts ADD COLUMN {col} {ddl}")
+
+
+def _infer_category(name: str | None, safety_critical: bool) -> str:
+    low = (name or "").lower()
+    keywords = (
+        ("window regulator", "window_regulator"),
+        ("airbag", "airbag"),
+        ("alternator", "alternator"),
+        ("starter", "starter"),
+        ("water pump", "water_pump"),
+        ("radiator", "radiator"),
+        ("compressor", "ac_compressor"),
+        ("turbo", "turbocharger"),
+        ("transmission", "transmission"),
+        ("headlight", "headlight_left"),
+        ("tail light", "tail_light_left"),
+        ("bumper", "front_bumper"),
+        ("hood", "hood"),
+        ("mirror", "mirror_left"),
+        ("wheel", "wheel"),
+    )
+    for needle, cat in keywords:
+        if needle in low:
+            return cat
+    return "airbag" if safety_critical else "door_front_left"
+
+
+def _map_condition(raw: str | None) -> str:
+    low = (raw or "").strip().lower()
+    if low == "new":
+        return "A"
+    if "fair" in low or low == "c":
+        return "C"
+    return "B"
+
+
+def sync_backend_donors(conn: sqlite3.Connection) -> dict[str, int]:
+    """Import donor vehicles (inventory_status='donor') and their donor_vehicle parts from the
+    team's shared backend tables into pr_vehicles / pr_parts, idempotently by VIN + part_number."""
+    from . import catalog
+
+    tables = {
+        r["name"]
+        for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('vehicles', 'parts')")
+    }
+    if not {"vehicles", "parts"}.issubset(tables):
+        return {"vehicles_imported": 0, "parts_imported": 0}
+
+    veh_cols = {r["name"] for r in conn.execute("PRAGMA table_info(vehicles)").fetchall()}
+    part_cols = {r["name"] for r in conn.execute("PRAGMA table_info(parts)").fetchall()}
+    if not {"id", "vin", "year", "make", "model", "inventory_status"}.issubset(veh_cols):
+        return {"vehicles_imported": 0, "parts_imported": 0}
+    if not {"part_number", "name", "source", "donor_vehicle_id", "safety_critical"}.issubset(part_cols):
+        return {"vehicles_imported": 0, "parts_imported": 0}
+
+    dealership_row = conn.execute(
+        "SELECT id FROM pr_dealerships WHERE id = ?", (config.HOME_DEALERSHIP_ID,)
+    ).fetchone() or conn.execute("SELECT id FROM pr_dealerships ORDER BY id LIMIT 1").fetchone()
+    if dealership_row is None:
+        return {"vehicles_imported": 0, "parts_imported": 0}
+    dealership_id = dealership_row["id"]
+
+    vehicles_imported = 0
+    parts_imported = 0
+    donor_map: dict[int, int] = {}
+
+    donors = conn.execute(
+        "SELECT id, vin, year, make, model, trim, mileage_km FROM vehicles WHERE LOWER(inventory_status) = 'donor'"
+    ).fetchall()
+    for v in donors:
+        vin = (v["vin"] or "").strip().upper()
+        if not vin:
+            continue
+        existing_v = conn.execute("SELECT id FROM pr_vehicles WHERE vin = ?", (vin,)).fetchone()
+        if existing_v is None:
+            cur = conn.execute(
+                "INSERT INTO pr_vehicles (vin, year, make, model, trim, engine, mileage_km, dealership_id, decode_source, created_at)"
+                " VALUES (?, ?, ?, ?, ?, NULL, ?, ?, 'backend', ?)",
+                (vin, v["year"], v["make"], v["model"], v["trim"], v["mileage_km"], dealership_id, now()),
+            )
+            pr_vehicle_id = cur.lastrowid
+            vehicles_imported += 1
+        else:
+            pr_vehicle_id = existing_v["id"]
+        donor_map[v["id"]] = pr_vehicle_id
+        decoded = {
+            "vin": vin, "year": v["year"], "make": v["make"], "model": v["model"],
+            "trim": v["trim"], "engine": None, "source": "backend", "check_digit_ok": False,
+        }
+        conn.execute(
+            "INSERT OR IGNORE INTO pr_vin_cache (vin, payload, source, fetched_at) VALUES (?, ?, 'backend', ?)",
+            (vin, json.dumps(decoded), now()),
+        )
+
+    if donor_map:
+        donor_parts = conn.execute(
+            "SELECT p.part_number, p.name, p.donor_vehicle_id, p.condition, p.cost, p.available, "
+            "p.safety_critical, p.fits_make, p.fits_model, p.fits_year_from, p.fits_year_to, v.make AS donor_make "
+            "FROM parts p JOIN vehicles v ON v.id = p.donor_vehicle_id "
+            "WHERE LOWER(p.source) = 'donor_vehicle' AND LOWER(v.inventory_status) = 'donor'"
+        ).fetchall()
+        for p in donor_parts:
+            pr_vehicle_id = donor_map.get(p["donor_vehicle_id"])
+            if pr_vehicle_id is None:
+                continue
+            part_number = (p["part_number"] or "").strip() or None
+            if part_number and conn.execute(
+                "SELECT 1 FROM pr_parts WHERE vehicle_id = ? AND part_number = ?",
+                (pr_vehicle_id, part_number),
+            ).fetchone():
+                continue
+            safety_critical = 1 if p["safety_critical"] else 0
+            category = _infer_category(p["name"], bool(safety_critical))
+            group_id = catalog.GENERIC_PREFIX + category
+            cond = _map_condition(p["condition"])
+            oem_row = conn.execute(
+                "SELECT cost FROM parts WHERE part_number = ? AND LOWER(source) = 'new_oem' AND cost IS NOT NULL LIMIT 1",
+                (part_number,),
+            ).fetchone() if part_number else None
+            new_oem_price = float(oem_row["cost"]) if oem_row else None
+            if p["cost"] is not None and float(p["cost"]) > 0:
+                price = float(p["cost"])
+            else:
+                price = default_price(new_oem_price or catalog.new_price(category, p["donor_make"]), cond)
+            status = "available" if (p["available"] is None or p["available"]) else "reserved"
+            notes = "not reusable, safety part" if safety_critical else (f"OEM #{part_number}" if part_number else None)
+            conn.execute(
+                "INSERT INTO pr_parts (vehicle_id, dealership_id, group_id, condition, price, status, shared, notes, "
+                "part_number, part_name, safety_critical, new_oem_price, fits_make, fits_model, fits_year_from, fits_year_to, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    pr_vehicle_id, dealership_id, group_id, cond, price, status,
+                    0 if safety_critical else 1, notes, part_number, p["name"], safety_critical,
+                    new_oem_price, p["fits_make"], p["fits_model"], p["fits_year_from"], p["fits_year_to"], now(),
+                ),
+            )
+            parts_imported += 1
+
+    conn.commit()
+    return {"vehicles_imported": vehicles_imported, "parts_imported": parts_imported}
+
+
 def init(conn: sqlite3.Connection) -> None:
-    """Create pr_ tables if missing, and import data/snapshot.json only when all pr_ tables are empty."""
+    """Create pr_ tables if missing, import data/snapshot.json when empty, and sync backend donors."""
     conn.executescript(SCHEMA)
+    _migrate_pr_parts(conn)
     if _tables_empty(conn):
         if config.SNAPSHOT_PATH.exists():
             import_snapshot(conn, config.SNAPSHOT_PATH)
         else:
             seed_demo(conn)
+    sync_backend_donors(conn)
     conn.commit()
 
 

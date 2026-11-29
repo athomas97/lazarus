@@ -46,6 +46,16 @@ Run the tests (they never touch the network):
 pytest
 ```
 
+## Run with Docker
+
+From the repository root:
+
+```bash
+docker compose up --build
+```
+
+Then open http://localhost:8000. Both `backend` and `parts-reuse` share a single named volume mounted at `/data` (`DATABASE_URL=sqlite:////data/lazarus.db`). API keys are loaded via `parts-reuse/.env` (`env_file`) and are never baked into the image.
+
 ### Keys (all optional)
 
 | Variable | Used for | Without it |

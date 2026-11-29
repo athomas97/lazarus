@@ -286,7 +286,17 @@ def _part_view(conn, part_id: int) -> dict:
              "FROM pr_parts p JOIN pr_vehicles v ON v.id = p.vehicle_id JOIN pr_dealerships d ON d.id = p.dealership_id "
              "WHERE p.id = ?", (part_id,), "Part")
     g = catalog.group_by_id(p["group_id"], p["make"])
-    return {**p, "shared": bool(p["shared"]), "part_name": g["name"], "category": g["category"], "new_price": g["new_price"]}
+    safety_critical = bool(p.get("safety_critical"))
+    return {
+        **p,
+        "shared": bool(p["shared"]),
+        "safety_critical": safety_critical,
+        "reusable": not safety_critical,
+        "safety_note": "not reusable, safety part" if safety_critical else None,
+        "part_name": p.get("part_name") or g["name"],
+        "category": g["category"],
+        "new_price": float(p["new_oem_price"]) if p.get("new_oem_price") else g["new_price"],
+    }
 
 
 @app.get("/api/parts")
@@ -472,6 +482,12 @@ def demo_scenario():
     return [{"vin": vin, **d} for vin, d in store.DEMO_ARRIVALS.items()]
 
 
+@app.post("/api/sync/backend")
+def sync_backend(conn=Depends(get_db)):
+    """Sync donor vehicles and donor_vehicle parts from the team's backend tables idempotently."""
+    return store.sync_backend_donors(conn)
+
+
 @app.post("/api/demo/reset")
 def demo_reset():
     """Start a fresh demo session on an isolated copy of data/snapshot.json.
@@ -509,7 +525,7 @@ def marketplace(dealership_id: int = config.HOME_DEALERSHIP_ID, category: str | 
     """Shared, available parts at *other* dealerships."""
     rows = conn.execute(
         "SELECT p.id FROM pr_parts p JOIN pr_vehicles v ON v.id = p.vehicle_id "
-        "WHERE p.shared = 1 AND p.status = 'available' AND p.dealership_id != ? ORDER BY p.id",
+        "WHERE p.shared = 1 AND p.status = 'available' AND COALESCE(p.safety_critical, 0) = 0 AND p.dealership_id != ? ORDER BY p.id",
         (dealership_id,)).fetchall()
     parts = [_part_view(conn, r["id"]) for r in rows]
     return [p for p in parts if category is None or p["category"] == category]
