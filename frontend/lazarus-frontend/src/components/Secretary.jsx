@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import DemoCallButton from './DemoCallButton.jsx'
 import { api } from '../api.js'
 import { AsyncButton, Empty, Pill } from './common.jsx'
 import './Secretary.css'
@@ -50,6 +51,17 @@ export default function Secretary({ tick, telephony, onError }) {
 
   return (
     <section className="secretary">
+      <div className="card">
+        <h2 className="sec-title">Secretary briefing</h2>
+        {telephony && <DemoCallButton telephony={telephony}
+          recipient={employees.find((item) => item.employee_id === 'priya')}
+          onError={onError} onOpenCalls={() => {
+            const history = document.getElementById('secretary-call-log')
+            if (history) { history.open = true; history.scrollIntoView({ block: 'nearest' }) }
+          }} />}
+      </div>
+      <details className="secretary-options">
+        <summary>Call another employee</summary>
       <div className="toolbar">
         <label className="field">
           <span>Employee</span>
@@ -61,9 +73,6 @@ export default function Secretary({ tick, telephony, onError }) {
             ))}
           </select>
         </label>
-        <Pill tone={telephony?.mode === 'twilio' ? 'good' : 'warn'} title="LAZARUS_TELEPHONY">
-          {telephony?.mode === 'twilio' ? 'Real phone calls (Twilio)' : 'Simulated calls: no phone rings'}
-        </Pill>
         {telephony && (
           <span className="small muted">
             Quiet hours {telephony.quiet_hours[0]}–{telephony.quiet_hours[1]}
@@ -89,6 +98,9 @@ export default function Secretary({ tick, telephony, onError }) {
         <BriefingCard briefing={briefing} />
       </div>
 
+      </details>
+      <details className="secretary-options">
+        <summary>Teams and scheduled callbacks</summary>
       <h2 className="sec-title">What each team is working on</h2>
       <div className="team-grid">
         {team &&
@@ -125,7 +137,9 @@ export default function Secretary({ tick, telephony, onError }) {
         </ul>
       )}
 
-      <h2 className="sec-title">Call log</h2>
+      </details>
+      <details className="secretary-history" id="secretary-call-log">
+        <summary>Call history{logs[0] ? ' · Latest: ' + logs[0].employee_name + ' (' + logs[0].outcome.replace('_', ' ') + ')' : ''}</summary>
       {logs.length === 0 ? (
         <Empty>No calls yet. Press “Call … now”.</Empty>
       ) : (
@@ -159,6 +173,7 @@ export default function Secretary({ tick, telephony, onError }) {
           ))}
         </ul>
       )}
+      </details>
     </section>
   )
 }

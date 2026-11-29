@@ -42,6 +42,9 @@ class MemoryCustomerRepo:
     def __init__(self, customers: list[Customer]):
         self._customers = {c.customer_id: c for c in customers}
 
+    def list(self):
+        return list(self._customers.values())
+
     def get(self, customer_id):
         return self._customers.get(customer_id)
 

@@ -72,7 +72,8 @@ def test_jake_flow_and_approval(client):
     assert client.post("/api/actions/A999/approve").status_code == 404
 
     client.post("/api/leads/L001/replies?wait=true", json={"text": "Saturday?"})
-    assert client.get("/api/leads/L001").json()["tag"] == "hot"
+    [jake] = [lead for lead in client.get("/api/leads").json() if lead["lead_id"] == "L001"]
+    assert jake["tag"] == "hot" and jake["last_reply_text"] == "Saturday?"
 
 
 def test_maria_parts_flow_and_reject(client):
@@ -81,6 +82,9 @@ def test_maria_parts_flow_and_reject(client):
     assert set(actions) == {"parts_recovery", "customer_update", "tradein_alert"}
     rec = actions["parts_recovery"]["recommendation"]
     assert (rec["donor_vehicle_id"], rec["estimated_days_saved"], rec["estimated_savings"]) == ("V008", 7, 630)
+    brief = client.get("/api/employees/E001/morning-report").json()
+    assert brief["attention_items"][0]["record_id"] == "S102"
+    assert "7 days sooner" in brief["summary"] and "$630" in brief["summary"]
 
     rejected = client.post(f"/api/actions/{actions['tradein_alert']['action_id']}/reject",
                            json={"reason": "customer loves the Fiat"}).json()
@@ -237,6 +241,10 @@ def test_staff_draft_from_chat_through_simulated_send(client):
     assert sent.status_code == 200 and sent.json()["sent_at"]
     repeated = client.post(f"{action}/send", json={"revision": 2})
     assert repeated.json()["sent_at"] == sent.json()["sent_at"]
+    history = [item for item in client.get("/api/actions").json() if item["sent_at"]]
+    assert [(item["entity"]["service_id"], item["draft_message"]) for item in history] == [
+        ("S102", "Hi Maria, the ETA is two days."),
+    ]
 
 
 def test_rejected_staff_draft_cannot_be_sent(client):
@@ -245,3 +253,93 @@ def test_rejected_staff_draft_cannot_be_sent(client):
     rejected = client.post(f"{action}/reject", json={"reason": "Verify the ETA first."})
     assert rejected.status_code == 200 and rejected.json()["status"] == "rejected"
     assert client.post(f"{action}/send", json={"revision": 1}).status_code == 409
+
+
+def test_customer_directory_and_draft_targeting(client):
+    for query in ("mar al", "c002", "(555) 0102"):
+        response = client.get("/api/customer-directory", params={"q": query})
+        assert response.status_code == 200
+        [customer] = response.json()
+        assert customer["customer_id"] == "C002"
+        assert customer["name"] == "Maria Alvarez"
+        assert customer["masked_phone"].endswith("0102")
+        assert set(customer) == {"customer_id", "name", "masked_phone", "repairs"}
+        assert "S102" in {repair["service_id"] for repair in customer["repairs"]}
+
+    endpoint = "/api/parts/ask"
+    invalid = client.post(endpoint, json={"question": "Draft a message for C002 S104 in two days."}).json()
+    assert invalid["status"] == "clarify" and not invalid["action_id"]
+    draft = client.post(endpoint, json={
+        "question": "Use S102", "context": invalid["context"],
+    }).json()
+    assert draft["status"] == "available" and "Hi Maria" in draft["answer"]
+
+
+def test_customer_draft_needs_repair_choice_for_multiple_matches(client):
+    from orchestrator.repos.memory import MemoryServiceRepo
+
+    repos = client.app.state.lazarus.orch.ctx.repos
+    another = repos.services.get("S102").model_copy(update={"service_id": "S199"})
+    repos.services = MemoryServiceRepo([*repos.services.list(), another])
+
+    endpoint = "/api/parts/ask"
+    initial = client.post(endpoint, json={"question": "Draft a message for C002 in 2 days."}).json()
+    assert initial["status"] == "clarify" and not initial["action_id"]
+    assert "S102" in initial["answer"] and "S199" in initial["answer"]
+    mismatched = client.post(endpoint, json={"question": "S104", "context": initial["context"]}).json()
+    assert mismatched["status"] == "clarify" and not mismatched["action_id"]
+    selected = client.post(endpoint, json={"question": "S199", "context": initial["context"]}).json()
+    assert selected["status"] == "available"
+    assert client.get("/api/actions").json()[0]["entity"]["service_id"] == "S199"
+
+
+def test_service_message_composer_uses_record_and_only_queues_on_save(client):
+    endpoint = "/api/service-requests/S102/customer-draft"
+    basic = client.get(endpoint)
+    assert basic.status_code == 200
+    assert "still waiting" in basic.json()["text"]
+    assert "turbocharger replacement" in basic.json()["text"]
+    assert client.get("/api/actions").json() == []
+
+    assert client.post("/api/service-requests/S102/delayed?wait=true").status_code == 202
+    before = client.get("/api/actions").json()
+    message = client.get(endpoint).json()["text"]
+    assert message.startswith("Hi Maria") and "Fiat 500X" in message
+    assert "used part" in message and "technician still needs to verify" in message
+    assert "2 days" not in message and "$630" not in message
+    assert client.get("/api/actions").json() == before
+    assert client.post(endpoint, json={"text": "   "}).status_code == 422
+
+    edited = message + " Thanks for your patience."
+    response = client.post(endpoint, json={"text": edited})
+    assert response.status_code == 201
+    saved = response.json()
+    assert saved["draft_message"] == edited
+    assert saved["entity"] == {"customer_id": "C002", "service_id": "S102"}
+    assert saved["status"] == "pending_approval" and saved["sent_at"] is None
+    action_url = f"/api/actions/{saved['action_id']}"
+    assert client.post(f"{action_url}/send", json={"revision": 1}).status_code == 409
+
+    shorter = client.patch(f"{action_url}/draft?regenerate=true", json={"revision": 1, "text": "Make it shorter."})
+    assert shorter.status_code == 200
+    assert "technician still needs to verify" in shorter.json()["draft_message"]
+
+
+def test_service_message_composer_rechecks_contact_permission_on_save(client):
+    endpoint = "/api/service-requests/S102/customer-draft"
+    preview = client.get(endpoint).json()["text"]
+    ctx = client.app.state.lazarus.orch.ctx
+    ctx.repos.customers.set_opted_out("C002")
+
+    assert client.get(endpoint).status_code == 409
+    assert client.post(endpoint, json={"text": preview}).status_code == 409
+    assert client.get("/api/actions").json() == []
+
+
+def test_console_page_paths_serve_frontend_without_catching_unknown_api(tmp_path):
+    (tmp_path / "index.html").write_text("<title>Lazarus</title>", encoding="utf-8")
+    with TestClient(create_app(_factory, fake=True, frontend_dist=str(tmp_path))) as client:
+        for page in ("today", "leads", "service", "approvals", "calls"):
+            response = client.get(f"/{page}", follow_redirects=False)
+            assert response.status_code == 200 and response.text == "<title>Lazarus</title>"
+        assert client.get("/api/unknown").status_code == 404

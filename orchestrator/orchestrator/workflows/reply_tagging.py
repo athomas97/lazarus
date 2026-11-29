@@ -42,7 +42,8 @@ async def run(ctx: Context, lead_id: str, text: str) -> ReplyTag | None:
         ctx.activity.record(AGENT, "error", f"could not tag reply: {e}", entity=entity)
         return None
     ctx.repos.leads.set_tag(lead_id, tag.tag)
-    ctx.activity.record(AGENT, "llm_call", f"reply {text!r} tagged {tag.tag}: {tag.reason}", entity=entity)
+    ctx.activity.record(AGENT, "llm_call", f"reply {text!r} tagged {tag.tag}: {tag.reason}",
+                        entity={**entity, "reply_tag": tag.tag})
     if tag.tag == "opt_out":
         ctx.repos.customers.set_opted_out(lead.customer_id)
         ctx.activity.record(AGENT, "guardrail", f"customer {lead.customer_id} marked as opted out", entity=entity)

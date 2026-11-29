@@ -223,7 +223,11 @@ class Orchestrator:
             raise KeyError(f"Unknown action_id '{action_id}'")
         if action.status != "pending_approval":
             raise ValueError(f"Action {action_id} is already {action.status}")
-        action = action.model_copy(update={"status": status, "decided_at": utcnow(), "decision_reason": reason})
+        decided_at = utcnow()
+        changes = {"status": status, "decided_at": decided_at, "decision_reason": reason}
+        if status == "approved" and action.draft_message and action.agent != "staff_message_draft":
+            changes["sent_at"] = decided_at
+        action = action.model_copy(update=changes)
         self.ctx.repos.actions.update(action)
         self.ctx.activity.record("orchestrator", "event_received",
                                  f"{action.type} {action_id} {status}" + (f": {reason}" if reason else " (sending is simulated)"),

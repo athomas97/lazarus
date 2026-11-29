@@ -16,7 +16,7 @@ const OUTCOME = {
  * One click rings the demo manager's phone with her briefing (a simulated call when telephony is simulated).
  * The call runs in the background; this polls the call log for its result.
  */
-export default function DemoCallButton({ telephony, onError, onOpenCalls }) {
+export default function DemoCallButton({ telephony, recipient, onError, onOpenCalls }) {
   const [call, setCall] = useState(null) // { id, name, startedAt }
   const [result, setResult] = useState(null) // { text, tone }
   const [starting, setStarting] = useState(false)
@@ -60,11 +60,12 @@ export default function DemoCallButton({ telephony, onError, onOpenCalls }) {
     setResult(null)
     try {
       const employees = await api.employees()
-      const who = employees.find((e) => e.employee_id === DEMO_EMPLOYEE) ?? employees.find((e) => e.has_phone) ?? employees[0]
+      const who = employees.find((e) => e.employee_id === DEMO_EMPLOYEE)
       if (!who) throw new Error('No employees to call')
       if (telephony?.mode === 'twilio' && !who.has_phone) {
         throw new Error(`No phone number on file for ${who.name}. Set DEMO_MANAGER_PHONE in orchestrator/.env.`)
       }
+      if (!who.preference?.consent_recorded_at) throw new Error('The demo manager has not opted into calls.')
       const started = await api.startCallNow(who.employee_id)
       setCall({ id: started.call_id, name: who.name.split(' ')[0], startedAt: Date.now() })
     } catch (e) {
@@ -76,20 +77,23 @@ export default function DemoCallButton({ telephony, onError, onOpenCalls }) {
 
   const live = telephony?.mode === 'twilio'
   const busy = starting || call !== null
+  const unavailable = !recipient ? 'Waiting for the demo manager’s call settings.'
+    : !recipient.preference?.consent_recorded_at ? 'The demo manager has not opted into calls.'
+    : live && !recipient.has_phone ? 'No phone number is configured for the demo manager.' : ''
   return (
     <span className="demo-call">
       <button
         type="button"
         className="btn btn-primary"
         onClick={start}
-        disabled={busy}
+        disabled={busy || Boolean(unavailable)}
         title={live ? 'Rings the demo manager’s phone with her briefing' : 'Simulated: runs the call without ringing a phone'}
       >
         {busy ? <span className="spinner" aria-hidden="true" /> : <span aria-hidden="true">☎</span>}
-        {call ? `Calling ${call.name}…` : starting ? 'Starting…' : 'Demo phone call'}
+        {call ? `Calling ${call.name}…` : starting ? 'Starting…' : live ? 'Call me' : 'Simulate briefing call'}
       </button>
       <span className="small muted" aria-live="polite">
-        {call
+        {unavailable || (call
           ? live
             ? 'Pick up your phone'
             : 'Simulated call in progress'
@@ -108,8 +112,8 @@ export default function DemoCallButton({ telephony, onError, onOpenCalls }) {
               </>
             )
             : live
-              ? 'Rings your phone'
-              : 'No phone rings (simulated)'}
+              ? 'Calls the configured number for ' + recipient.name
+              : 'No phone rings (simulated)')}
       </span>
     </span>
   )
