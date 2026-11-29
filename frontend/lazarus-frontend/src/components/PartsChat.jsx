@@ -1,13 +1,13 @@
 
 import { useEffect, useRef, useState } from 'react'
-import { Badge, Button, Drawer, Group, Loader, Paper, Stack, Text, Textarea } from '@mantine/core'
+import { Badge, Button, Drawer, Group, Loader, Paper, Stack, Text, Textarea, TextInput } from '@mantine/core'
 import { IconArrowRight, IconTool } from '@tabler/icons-react'
 import { api } from '../api.js'
 
 const EXAMPLE = 'Need a driver-side window regulator for a Giulia.'
 const EVER_OPENED = 'lazarus-clippy-greeted'
 
-function Clippy({ opened, reducedMotion }) {
+export function Clippy({ opened, reducedMotion }) {
   const [greet, setGreet] = useState(false)
   const greeted = useRef(false)
   useEffect(() => {
@@ -36,6 +36,27 @@ export default function PartsChat({ opened, onClose, onReview, reducedMotion, re
   const [loading, setLoading] = useState(false)
   const [context, setContext] = useState(null)
   const feed = useRef(null)
+  const [directory, setDirectory] = useState(false)
+  const [query, setQuery] = useState('')
+  const [customers, setCustomers] = useState([])
+  const [lookupStatus, setLookupStatus] = useState('')
+
+  useEffect(() => {
+    if (!opened || !directory) return
+    let active = true
+    const timer = setTimeout(() => {
+      api.customers(query).then((result) => {
+        if (active) { setCustomers(result); setLookupStatus(result.length ? '' : 'No matching customers.') }
+      }).catch(() => { if (active) { setCustomers([]); setLookupStatus('Customer lookup is unavailable.') } })
+    }, 180)
+    return () => { active = false; clearTimeout(timer) }
+  }, [opened, directory, query])
+
+  function insertCustomer(id) {
+    setQuestion([question, id].filter(Boolean).join(' ').slice(0, 300))
+    setDirectory(false)
+  }
+
 
   useEffect(() => {
     if (opened && feed.current) feed.current.scrollTop = feed.current.scrollHeight
@@ -65,6 +86,34 @@ export default function PartsChat({ opened, onClose, onReview, reducedMotion, re
       transitionProps={{ transition: 'fade', duration: reducedMotion ? 0 : 140 }}>
       <Stack className="assistant-chat" gap="md">
         {errorAlert}
+        <Button variant="default" w="fit-content" aria-expanded={directory} onClick={() => {
+          setDirectory(!directory)
+          if (!directory) { setCustomers([]); setLookupStatus('Loading customers…') }
+        }}>Find customer</Button>
+        {directory && <Stack gap="xs">
+          <TextInput label="Name, phone, or customer ID" value={query} maxLength={80}
+            onChange={(event) => { setQuery(event.currentTarget.value); setCustomers([]); setLookupStatus('Searching…') }} />
+          {lookupStatus && <Text size="sm" role="status">{lookupStatus}</Text>}
+          {customers.map((customer) => (
+            <Paper key={customer.customer_id} withBorder p="sm">
+              <Text fw={650}>{customer.name}</Text>
+              <Text size="sm">{customer.customer_id}{customer.masked_phone && ' · ' + customer.masked_phone}</Text>
+              <Group gap="xs">
+                <Button size="compact-sm" variant="subtle" onClick={() => insertCustomer(customer.customer_id)}>Use in chat</Button>
+                <Button size="compact-sm" variant="subtle" onClick={async () => {
+                  try { await navigator.clipboard.writeText(customer.customer_id); setLookupStatus('Copied ' + customer.customer_id) }
+                  catch { setLookupStatus('Could not copy. Select the customer ID to copy it manually.') }
+                }}>Copy ID</Button>
+              </Group>
+              {customer.repairs.length > 1 && customer.repairs.map((repair) => (
+                <Button key={repair.service_id} size="compact-sm" variant="subtle"
+                  onClick={() => insertCustomer(customer.customer_id + ' ' + repair.service_id)}>
+                  Use {repair.service_id} · {repair.vehicle}
+                </Button>
+              ))}
+            </Paper>
+          ))}
+        </Stack>}
         {messages.length ? (
           <>
             <Button variant="subtle" size="sm" w="fit-content" disabled={loading} onClick={() => { setMessages([]); setContext(null); setQuestion('') }}>New chat</Button>
@@ -89,7 +138,7 @@ export default function PartsChat({ opened, onClose, onReview, reducedMotion, re
         )}
         <Stack component="form" gap="xs" onSubmit={(event) => { event.preventDefault(); void ask(question) }}>
           <Textarea label="Ask a dealership question" placeholder="What would you like to check?" value={question} maxLength={300}
-            minRows={2} maxRows={5} autosize onChange={(event) => setQuestion(event.currentTarget.value)} />
+            minRows={2} maxRows={5} autosize onChange={(event) => { setQuestion(event.currentTarget.value) }} />
           <Button type="submit" w="fit-content" disabled={loading || !question.trim()} rightSection={<IconArrowRight size={16} aria-hidden="true" />}>Ask</Button>
         </Stack>
       </Stack>

@@ -224,13 +224,14 @@ export default function ActionCard({ action, inventory, onApprove, onReject, onE
           )}
         </footer>
       )}
-      {staffDraft && action.status === 'approved' && (
+      {action.sent_at && <footer className="action-foot">
+        <Pill tone="good">Sent (simulated) · {new Date(action.sent_at).toLocaleString()}</Pill>
+      </footer>}
+      {staffDraft && action.status === 'approved' && !action.sent_at && (
         <footer className="action-foot">
-          {action.sent_at ? <Pill tone="good">Sent (simulated)</Pill> : (
-            <AsyncButton variant="primary" onError={onError} onClick={() => onSend(action.action_id, action.draft_revision)}>
-              Send (simulated)
-            </AsyncButton>
-          )}
+          <AsyncButton variant="primary" onError={onError} onClick={() => onSend(action.action_id, action.draft_revision)}>
+            Send (simulated)
+          </AsyncButton>
         </footer>
       )}
     </article>

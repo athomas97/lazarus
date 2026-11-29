@@ -1,7 +1,7 @@
 
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
-  ActionIcon, Alert, AppShell, Badge, Box, Burger, Button, Drawer, Group, MantineProvider,
+  ActionIcon, Alert, AppShell, Box, Burger, Button, Drawer, Group, MantineProvider,
   Menu, Modal, NavLink, SegmentedControl, Skeleton, Stack, Text, Title,
 } from '@mantine/core'
 import { useReducedMotion } from '@mantine/hooks'
@@ -14,7 +14,7 @@ import './Workspace.css'
 import { api } from './api.js'
 import { ACTION_LABELS } from './format.js'
 import { APPEARANCES, consoleTheme, savedAppearance, THEME_KEY } from './consoleTheme.js'
-import PartsChat from './components/PartsChat.jsx'
+import PartsChat, { Clippy } from './components/PartsChat.jsx'
 import Today from './components/Today.jsx'
 import {
   ApprovalDetail, ApprovalsWorkspace, LeadDetail, LeadsWorkspace, ServiceDetail, ServiceWorkspace,
@@ -22,7 +22,6 @@ import {
 
 const POLL_MS = 1000
 const CallView = lazy(() => import('./components/CallView.jsx'))
-const DemoCallButton = lazy(() => import('./components/DemoCallButton.jsx'))
 const Secretary = lazy(() => import('./components/Secretary.jsx'))
 const NAV = [
   { id: 'today', label: 'Today', Icon: IconLayoutDashboard },
@@ -34,10 +33,25 @@ const NAV = [
 
 const emptyData = { actions: [], leads: [], services: [], inventoryList: [] }
 
+function pageFromUrl() {
+  const path = window.location.pathname.replace(/\/+$/, '')
+  const value = path ? path.slice(1) : new URLSearchParams(window.location.search).get('page')
+  return NAV.find(({ id }) => id === value)?.id ?? 'today'
+}
+
+function writePageUrl(page, method) {
+  const url = new URL(window.location.href)
+  const path = '/' + page
+  if (url.pathname === path && !url.searchParams.has('page')) return
+  url.pathname = path
+  url.searchParams.delete('page')
+  window.history[method](window.history.state, '', url)
+}
+
 function Workspace({ appearance, onAppearance }) {
   const reducedMotion = useReducedMotion()
   const transitionProps = { transition: 'fade', duration: reducedMotion ? 0 : 140 }
-  const [page, setPage] = useState('today')
+  const [page, setPage] = useState(pageFromUrl)
   const [mobileNav, setMobileNav] = useState(false)
   const [chatOpen, setChatOpen] = useState(false)
   const [record, setRecord] = useState(null)
@@ -101,7 +115,22 @@ function Workspace({ appearance, onAppearance }) {
     return () => { stopped = true; clearTimeout(timer) }
   }, [refresh, loadStatus])
 
+  useEffect(() => {
+    writePageUrl(pageFromUrl(), 'replaceState')
+    function restorePage() {
+      const nextPage = pageFromUrl()
+      setPage(nextPage)
+      setMobileNav(false)
+      setRecord(null)
+      setChatOpen(false)
+      setError('')
+    }
+    window.addEventListener('popstate', restorePage)
+    return () => window.removeEventListener('popstate', restorePage)
+  }, [])
+
   function goTo(nextPage) {
+    writePageUrl(nextPage, 'pushState')
     setPage(nextPage)
     setMobileNav(false)
     setError('')
@@ -109,7 +138,8 @@ function Workspace({ appearance, onAppearance }) {
 
   function openRecord(nextPage, id, status) {
     if (nextPage === 'approvals') {
-      setApprovalFilter(status ?? actions.find((a) => a.action_id === id)?.status ?? 'pending_approval')
+      const action = actions.find((item) => item.action_id === id)
+      setApprovalFilter(action?.sent_at ? 'sent' : status ?? action?.status ?? 'pending_approval')
     }
     goTo(nextPage)
     setRecord({ page: nextPage, id })
@@ -146,7 +176,7 @@ function Workspace({ appearance, onAppearance }) {
 
   async function refreshApproval(id) {
     const updated = (await refresh()).find((item) => item.action_id === id)
-    if (updated) setApprovalFilter(updated.status)
+    if (updated) setApprovalFilter(updated.sent_at ? 'sent' : updated.status)
   }
 
   function startServiceCall(id) {
@@ -190,11 +220,14 @@ function Workspace({ appearance, onAppearance }) {
             <Burger id="workspace-menu-toggle" opened={mobileNav} onClick={() => setMobileNav((shown) => !shown)} hiddenFrom="md" size="sm" aria-label={mobileNav ? 'Close navigation' : 'Open navigation'} aria-controls="workspace-nav" />
             <button className="brand-home" type="button" onClick={() => goTo('today')} aria-label="Lazarus home">
               <span className="brand-mark"><IconHeartbeat size={22} aria-hidden="true" /></span>
-              <span>Lazarus</span>
+              <span className="brand-copy">
+                <span>Lazarus</span>
+                <span className="brand-subtitle">Professional Smart Customer Service</span>
+              </span>
             </button>
           </Group>
           <Group gap={6} wrap="nowrap">
-            {health?.fake && <Button className="ask-trigger" variant="default" leftSection={<IconTool size={17} aria-hidden="true" />} onClick={() => { setError(''); setChatOpen(true) }}>Ask Lazarus</Button>}
+            {health?.fake && <Button className="ask-trigger" aria-label="Ask Lazarus" variant="default" leftSection={<Clippy />} onClick={() => { setError(''); setChatOpen(true) }}>Ask Lazarus</Button>}
             <Menu position="bottom-end" withinPortal>
               <Menu.Target><ActionIcon className="header-tool" variant="subtle" aria-label={'Theme: ' + APPEARANCES[appearance].label}><IconPalette size={21} aria-hidden="true" /></ActionIcon></Menu.Target>
               <Menu.Dropdown>
@@ -219,9 +252,9 @@ function Workspace({ appearance, onAppearance }) {
       <AppShell.Navbar id="workspace-nav" p="md" className="workspace-nav" aria-label="Workspace">
         <Stack gap={5}>
           {NAV.map(({ id, label, Icon }) => (
-            <NavLink key={id} id={'nav-' + id} component="button" type="button" active={page === id}
+            <NavLink key={id} id={'nav-' + id} className={id === 'today' ? 'today-nav' : undefined} component="button" type="button" active={page === id}
               aria-current={page === id ? 'page' : undefined} label={label} leftSection={<Icon size={20} aria-hidden="true" />}
-              rightSection={id === 'approvals' && pending > 0 ? <Badge aria-label={pending + ' pending'} variant="light" size="sm">{pending}</Badge> : null}
+              rightSection={id === 'approvals' && pending > 0 ? <span className="approval-count" aria-label={pending + ' pending approvals'}>{pending}</span> : null}
               onClick={() => goTo(id)} />
           ))}
         </Stack>
@@ -233,9 +266,10 @@ function Workspace({ appearance, onAppearance }) {
           <Stack gap="lg">
             {!connected && <Alert color="yellow" title="Connection interrupted" role="status">{ready ? 'Showing the last loaded records. Reconnecting…' : 'Waiting for the workspace to reconnect…'}</Alert>}
             {!record && !chatOpen && !resetOpen && errorAlert}
-            {page === 'today' && <Today key={demoRevision} loads={{ ready, connected, fake: health?.fake, reducedMotion }} reportRevision={activityTick} leads={leads} services={services} actions={actions} onOpen={openRecord} />}
+            {page === 'today' && <Today key={demoRevision} loads={{ ready, connected, fake: health?.fake, reducedMotion }} reportRevision={activityTick} leads={leads} services={services} actions={actions} onOpen={openRecord}
+              onShowApprovals={() => { setApprovalFilter('all'); goTo('approvals') }} />}
             {page !== 'today' && page !== 'calls' && !ready && <Skeleton h={300} animate={!reducedMotion} aria-label="Loading page" />}
-            {ready && page === 'leads' && <LeadsWorkspace leads={leads} inventory={inventory} onOpen={openRecord} refresh={refresh} onError={setError} />}
+            {ready && page === 'leads' && <LeadsWorkspace actions={actions} leads={leads} inventory={inventory} onOpen={openRecord} refresh={refresh} onError={setError} />}
             {ready && page === 'service' && <ServiceWorkspace services={services} onOpen={openRecord} />}
             {ready && page === 'approvals' && <ApprovalsWorkspace actions={actions} filter={approvalFilter} onFilter={setApprovalFilter} onOpen={openRecord} leads={leads} services={services} />}
             {page === 'calls' && (
@@ -243,14 +277,6 @@ function Workspace({ appearance, onAppearance }) {
                 <Title order={1} id="calls-title" tabIndex={-1}>Calls</Title>
                 <Group justify="space-between" align="start" gap="sm">
                   <SegmentedControl value={callPanel} onChange={setCallPanel} data={[{ value: 'secretary', label: 'Secretary' }, { value: 'service', label: 'Service call' }]} aria-label="Call workspace" />
-                  {callPanel === 'secretary' && config?.telephony && (
-                    <Group gap="xs">
-                      <Badge color={config.telephony.mode === 'twilio' ? 'green' : 'gray'} variant="light">{config.telephony.mode === 'twilio' ? 'Live calls' : 'Simulated calls'}</Badge>
-                      <Suspense fallback={<Skeleton w={136} h={40} animate={!reducedMotion} />}>
-                        <DemoCallButton telephony={config.telephony} onError={setError} onOpenCalls={() => document.getElementById('secretary-call-log')?.scrollIntoView({ block: 'nearest' })} />
-                      </Suspense>
-                    </Group>
-                  )}
                 </Group>
                 <Suspense fallback={<Skeleton h={240} animate={!reducedMotion} aria-label="Loading calls" />}>
                   {callPanel === 'secretary' && <Secretary tick={activityTick} telephony={config?.telephony} onError={setError} />}
@@ -268,8 +294,13 @@ function Workspace({ appearance, onAppearance }) {
         overlayProps={{ style: { pointerEvents: record ? undefined : 'none' } }}>
         <Stack gap="lg">
           {errorAlert}
-          {selectedLead && <LeadDetail key={selectedLead.lead_id} lead={selectedLead} inventory={inventory} refresh={refresh} onError={setError} />}
-          {selectedService && <ServiceDetail key={selectedService.service_id} service={selectedService} actions={actions} refresh={refresh} onError={setError} onOpen={openRecord} onCall={startServiceCall} />}
+          {selectedLead && <LeadDetail key={selectedLead.lead_id} lead={selectedLead} actions={actions} inventory={inventory} refresh={refresh} onError={setError} />}
+          {selectedService && <ServiceDetail key={selectedService.service_id} service={selectedService} actions={actions} refresh={refresh} onError={setError} onOpen={openRecord} onCall={startServiceCall} onDraftSaved={health?.fake ? (draft) => {
+            setData((current) => ({
+              ...current, actions: [...current.actions.filter((item) => item.action_id !== draft.action_id), draft],
+            }))
+            openRecord('approvals', draft.action_id, draft.status)
+          } : undefined} />}
           {selectedApproval && <ApprovalDetail key={selectedApproval.action_id} action={selectedApproval} inventory={inventory} refresh={() => refreshApproval(selectedApproval.action_id)} onError={setError} />}
           {record && !selectedLead && !selectedService && !selectedApproval && <Text c="dimmed">This record is no longer available.</Text>}
         </Stack>

@@ -6,10 +6,11 @@ from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
 from orchestrator.context import Context
-from orchestrator.models import Action, utcnow
+from orchestrator.models import Action, Customer, ServiceRequest, utcnow
 
 AGENT = "staff_message_draft"
 REQUEST = re.compile(r"\b(draft|write|compose)\b.*\b(message|text|email|update)\b", re.I)
+CUSTOMER_ID = re.compile(r"\bC\d{3,}\b", re.I)
 SERVICE_ID = re.compile(r"\bS\d{3,}\b", re.I)
 ETA = re.compile(r"\b(\d{1,3}|one|two|three|four|five|six|seven)\s*(?:business\s+)?days?\b", re.I)
 NUMBERS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7}
@@ -17,6 +18,10 @@ NUMBERS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seve
 
 class DraftChange(BaseModel):
     revision: int = Field(ge=1)
+    text: str = Field(min_length=1, max_length=1000)
+
+
+class ServiceDraftIn(BaseModel):
     text: str = Field(min_length=1, max_length=1000)
 
 
@@ -35,7 +40,7 @@ def stated_eta(text: str) -> int | None:
     return days if days <= 90 else None
 
 
-def draft_facts(ctx: Context, service_id: str):
+def draft_facts(ctx: Context, service_id: str) -> tuple[ServiceRequest, Customer]:
     service = ctx.repos.services.get(service_id)
     if service is None:
         raise HTTPException(404, "That service request wasn’t found.")
@@ -54,15 +59,64 @@ def render_update(name: str, vehicle: str, days: int, tone: str) -> str:
     return f"Hi {name}, a quick update on your {vehicle}: we expect the part to arrive {eta}. Thanks for your patience. We’ll let you know once it’s here."
 
 
-def make_draft(ctx: Context, service_id: str, days: int) -> Action:
+def service_update_text(
+    ctx: Context, service: ServiceRequest, customer: Customer, tone: str = "friendly"
+) -> str:
+    vehicle = f"{service.vehicle.make} {service.vehicle.model}"
+    greeting = "Hello" if tone == "formal" else "Hi"
+    intro = f"{greeting} {customer.first_name}, an update on your {vehicle}:"
+    if service.status != "waiting_on_parts":
+        return f"{intro} we’ll be in touch with the next steps for your {service.description.lower()}."
+
+    options = (
+        action for action in ctx.repos.actions.list()
+        if action.type == "parts_recovery" and action.entity.get("service_id") == service.service_id
+        and action.status != "rejected" and action.recommendation
+    )
+    recovery = max(options, key=lambda action: (action.created_at, action.action_id), default=None)
+    if recovery:
+        recommendation = recovery.recommendation or {}
+        used = recommendation.get("requires_customer_disclosure") or recommendation.get("donor_vehicle_id")
+        part = "a used part" if used else "another part"
+        fitment = (
+            " A technician still needs to verify that it fits before we can proceed."
+            if recommendation.get("requires_technician_verification") else ""
+        )
+        update = f"We found {part} that may arrive sooner for your {service.description.lower()}.{fitment}"
+    else:
+        update = f"We’re still waiting for a part for your {service.description.lower()}."
+    if tone == "short":
+        return f"{intro} {update}"
+    return f"{intro} {update} We’ll let you know when we can confirm the next step."
+
+
+def preview_service_draft(ctx: Context, service_id: str) -> dict[str, str]:
+    service, customer = draft_facts(ctx, service_id)
+    return {"text": service_update_text(ctx, service, customer)}
+
+
+def make_draft(ctx: Context, service_id: str, days: int | None = None, *, text: str | None = None) -> Action:
     service, customer = draft_facts(ctx, service_id)
     vehicle = f"{service.vehicle.make} {service.vehicle.model}"
+    if text is not None:
+        text = text.strip()
+        if not text:
+            raise HTTPException(422, "Enter a customer message.")
+    recommendation = {"channel": customer.contact_preference}
+    if days is not None:
+        recommendation["eta_days"] = days
     return ctx.create_action(Action(
         type="customer_update", agent=AGENT,
         entity={"service_id": service_id, "customer_id": customer.customer_id},
-        recommendation={"channel": customer.contact_preference, "eta_days": days},
-        reasoning_summary="Arrival estimate supplied by staff. Verify it before approving.",
-        draft_message=render_update(customer.first_name, vehicle, days, "friendly"),
+        recommendation=recommendation,
+        reasoning_summary=(
+            "Arrival estimate supplied by staff. Verify it before approving."
+            if days is not None else "Prepared from the service record. Review the message before sending."
+        ),
+        draft_message=text or (
+            render_update(customer.first_name, vehicle, days, "friendly")
+            if days is not None else service_update_text(ctx, service, customer)
+        ),
         draft_revision=1,
     ))
 
@@ -91,9 +145,12 @@ def edit_draft(ctx: Context, action: Action, text: str, *, regenerate: bool) -> 
         ) if re.search(pattern, text, re.I)), None)
         if days is None and tone is None:
             raise HTTPException(422, "Try “make it shorter”, “more formal”, or “change ETA to 3 days”, or edit the text directly.")
-        days = recommendation["eta_days"] if days is None else days
-        recommendation["eta_days"] = days
-        text = render_update(customer.first_name, f"{service.vehicle.make} {service.vehicle.model}", days, tone or "friendly")
+        days = recommendation.get("eta_days") if days is None else days
+        if days is None:
+            text = service_update_text(ctx, service, customer, tone or "friendly")
+        else:
+            recommendation["eta_days"] = days
+            text = render_update(customer.first_name, f"{service.vehicle.make} {service.vehicle.model}", days, tone or "friendly")
     updated = action.model_copy(update={
         "draft_message": text, "draft_revision": action.draft_revision + 1, "recommendation": recommendation,
     })

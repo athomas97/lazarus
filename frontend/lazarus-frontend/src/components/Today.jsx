@@ -3,7 +3,6 @@ import { lazy, Suspense, useEffect, useState } from 'react'
 import { Badge, Box, Button, Group, Modal, Paper, SimpleGrid, Skeleton, Stack, Text, Title } from '@mantine/core'
 import { IconArrowRight, IconChevronRight, IconClipboardCheck, IconClockHour4, IconHeartbeat, IconTool } from '@tabler/icons-react'
 import { api } from '../api.js'
-import { ACTION_LABELS } from '../format.js'
 
 const PULSE = [
   { name: 'Healthy', color: 'var(--pulse-healthy)' },
@@ -13,6 +12,30 @@ const PULSE = [
 ]
 
 const DonutChart = lazy(() => import('@mantine/charts').then((charts) => ({ default: charts.DonutChart })))
+
+const LineChart = lazy(() => import('@mantine/charts').then((charts) => ({ default: charts.LineChart })))
+
+function RevivalTrend({ days, reducedMotion }) {
+  if (days.length < 2) return null
+  return (
+    <Paper p="md" withBorder component="section" aria-labelledby="revival-title">
+      <Title order={3} id="revival-title">Lead revival performance</Title>
+      <Box aria-hidden="true" mt="md">
+        <Suspense fallback={<Skeleton h={180} animate={!reducedMotion} />}>
+          <LineChart h={180} data={days} dataKey="date" withLegend allowDecimals={false}
+            xAxisProps={{ tickFormatter: (value) => value.slice(5) }}
+            series={[{ name: 'revived', label: 'Leads revived', color: 'brand' },
+              { name: 'positive_replies', label: 'Positive replies', color: 'violet.5' }]} />
+        </Suspense>
+      </Box>
+      <details>
+        <summary>View daily counts</summary>
+        <Text size="sm" c="dimmed">Leads revived counts approved follow-ups. Positive replies counts leads tagged hot each day.</Text>
+        <ul>{days.map((day) => <li key={day.date}>{day.date} · {day.revived} leads revived · {day.positive_replies} positive replies</li>)}</ul>
+      </details>
+    </Paper>
+  )
+}
 
 const DESTINATIONS = {
   Approvals: { page: 'approvals', label: 'Review approval', Icon: IconClipboardCheck },
@@ -60,15 +83,13 @@ function PulseChart({ leads }) {
   )
 }
 
-function FeaturedPriority({ item, repair, customer, action, onOpen }) {
+function FeaturedPriority({ item, repair, onOpen }) {
   const { page, label, Icon } = DESTINATIONS[item.category]
-  const displayTitle = customer?.name ?? item.title
-  const detail = repair
-    ? [repair.vehicle.make, repair.vehicle.model].join(' ') + ' · ' + item.detail
-    : action && customer ? [ACTION_LABELS[action.type], item.detail].filter(Boolean).join(' · ') : item.detail
+  const displayTitle = item.title
+  const detail = item.detail
   return (
     <Paper className="console-feature" withBorder p={{ base: 'lg', sm: 'xl' }}>
-      <Group justify="space-between" gap="xl" align="center">
+      <Group className="feature-layout" justify="space-between" gap="xl" align="center">
         <Stack gap="sm" className="feature-content">
           <Group gap={8}><Icon size={17} aria-hidden="true" /><Text size="sm" fw={650}>{item.category === 'Service' ? 'Service priority' : item.category}</Text></Group>
           <Title order={2} className="feature-title">{displayTitle}</Title>
@@ -87,7 +108,7 @@ function FeaturedPriority({ item, repair, customer, action, onOpen }) {
   )
 }
 
-export default function Today({ loads, reportRevision, leads, services, actions, onOpen }) {
+export default function Today({ loads, reportRevision, leads, services, actions, onOpen, onShowApprovals }) {
   const [briefingOpen, setBriefingOpen] = useState(false)
   const [report, setReport] = useState(null)
   const [reportError, setReportError] = useState(false)
@@ -117,10 +138,7 @@ export default function Today({ loads, reportRevision, leads, services, actions,
   }).slice(0, 3)
   const [first, ...rest] = priorities
   const repair = first?.category === 'Service' ? services.find((item) => item.service_id === first.record_id) : null
-  const action = first?.category === 'Approvals' ? actions.find((item) => item.action_id === first.record_id) : null
-  const customer = repair?.customer
-    ?? leads.find((item) => item.lead_id === (first?.category === 'Leads' ? first.record_id : action?.entity.lead_id))?.customer
-    ?? services.find((item) => item.service_id === action?.entity.service_id)?.customer
+
 
   return (
     <Stack gap="lg">
@@ -135,7 +153,7 @@ export default function Today({ loads, reportRevision, leads, services, actions,
         </Stack>
       ) : (
         <>
-          {first ? <FeaturedPriority item={first} repair={repair} customer={customer} action={action} onOpen={onOpen} /> : (
+          {first ? <FeaturedPriority item={first} repair={repair} onOpen={onOpen} /> : (
             <Paper p="xl" withBorder className="console-panel">
               <Title order={2}>{loads.connected ? 'You’re caught up' : 'Priorities unavailable'}</Title>
             </Paper>
@@ -174,6 +192,17 @@ export default function Today({ loads, reportRevision, leads, services, actions,
               </Group>
             </Paper>
           ))}
+          {report && (report.recent_drafts > 0 || report.recent_donor_matches > 0) && (
+            <Group gap="xs">
+              <Text fw={650} size="sm">Since yesterday</Text>
+              {report.recent_drafts > 0 && <Button variant="subtle" size="compact-sm" onClick={() => {
+                setBriefingOpen(false)
+                onShowApprovals()
+              }}>{report.recent_drafts} {report.recent_drafts === 1 ? 'draft prepared' : 'drafts prepared'}</Button>}
+              {report.recent_donor_matches > 0 && <Text size="sm">{report.recent_donor_matches} {report.recent_donor_matches === 1 ? 'donor match found' : 'donor matches found'}</Text>}
+            </Group>
+          )}
+          {report && <RevivalTrend days={report.revival_trend ?? []} reducedMotion={loads.reducedMotion} />}
           <Button variant="subtle" w="fit-content" onClick={() => setRequest((n) => n + 1)}>{reportError ? 'Retry briefing' : 'Refresh briefing'}</Button>
         </Stack>
       </Modal>
