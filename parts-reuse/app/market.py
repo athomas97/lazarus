@@ -17,7 +17,7 @@ import logging
 
 import httpx
 
-from . import config, net
+from . import config, net, vin as vinlib
 from .db import now
 
 log = logging.getLogger(__name__)
@@ -68,6 +68,8 @@ def summarize(data: dict) -> dict:
 
 
 def get_market_value(db, vin: str, mileage_km: int | None = None) -> dict:
+    if vinlib.is_demo_vin(vin):
+        raise MarketValueUnavailable("Demo VINs do not call VinAudit Market Values.")
     mileage = _mileage(mileage_km)
     key = f"{vin}:{mileage or ''}:{config.MARKET_VALUES_TYPE}:{config.MARKET_VALUES_COUNTRY}"
     row = db.execute("SELECT payload, fetched_at FROM pr_market_cache WHERE cache_key = ?", (key,)).fetchone()

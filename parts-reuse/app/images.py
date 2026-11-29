@@ -20,7 +20,7 @@ import logging
 
 import httpx
 
-from . import config, net
+from . import config, net, vin as vinlib
 from .db import now
 
 log = logging.getLogger(__name__)
@@ -52,7 +52,7 @@ def cached_count(db) -> int:
 
 def image_url_for(db, vin: str | None) -> str | None:
     """Relative URL for a car photo when cached or fetchable without spending a live call here."""
-    if not vin:
+    if not vin or vinlib.is_demo_vin(vin):
         return None
     if has_cached_image(db, vin):
         return f"/api/images/{vin}"
@@ -63,6 +63,8 @@ def image_url_for(db, vin: str | None) -> str | None:
 
 def get_image(db, vin: str) -> tuple[bytes, str] | None:
     """Return (image bytes, content type) for a VIN, or None if unavailable."""
+    if vinlib.is_demo_vin(vin):
+        return None
     row = db.execute("SELECT content_type, data FROM pr_vehicle_images WHERE vin = ?", (vin,)).fetchone()
     if row:
         return (base64.b64decode(row["data"]), row["content_type"]) if row["data"] else None
