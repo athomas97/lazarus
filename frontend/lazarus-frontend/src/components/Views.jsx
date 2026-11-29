@@ -11,8 +11,8 @@ const FILTERS = [
   ['all', 'All'],
 ]
 
-export function ApprovalsView({ actions, inventory, onChange, onError }) {
-  const [filter, setFilter] = useState('pending_approval')
+export function ApprovalsView({ actions, inventory, onChange, onError, initialFilter = 'pending_approval' }) {
+  const [filter, setFilter] = useState(initialFilter)
   const shown = [...actions]
     .filter((a) => filter === 'all' || a.status === filter)
     .sort((a, b) => b.created_at.localeCompare(a.created_at))

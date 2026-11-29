@@ -18,6 +18,7 @@ api_credentials  AI provider settings (voice + text), with the API key encrypted
 from __future__ import annotations
 
 import enum
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -290,7 +291,7 @@ class ApiCredential(Base):
 
 BASE_DIR = Path(__file__).parent          # the folder models.py lives in (backend/)
 DB_PATH = BASE_DIR / "lazarus.db"         # always backend/lazarus.db
-DATABASE_URL = f"sqlite:///{DB_PATH}"     # swap for postgresql+psycopg://user:pass@host/db later
+DATABASE_URL = os.environ.get("DATABASE_URL") or f"sqlite:///{DB_PATH}"     # swap for postgresql+psycopg://user:pass@host/db later
 engine = create_engine(DATABASE_URL, echo=False)
 SessionLocal = sessionmaker(bind=engine)
 

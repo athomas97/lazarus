@@ -645,3 +645,93 @@ def test_match_and_afterlife_include_cached_image_without_api_calls(client):
     # Zero live VinAudit queries spent
     after = client.get("/api/health").json()["vehicle_images"]
     assert after["calls_used"] == before["calls_used"]
+
+
+def test_backend_donor_sync_giulia_match_and_safety_exclusion(client, monkeypatch):
+    """Donor 2018 Giulia and its donor_vehicle parts sync idempotently from backend tables;
+    for-sale cars are skipped; Maria's 2017 Giulia matches the driver window regulator vs $410 OEM;
+    the safety-critical airbag never matches; DEMO* VINs skip NHTSA and VinAudit."""
+    from app import config, db as store, images, market, vin as vinlib
+
+    # Simulate backend/seeds.py tables created after initial startup.
+    conn = store.connect()
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS vehicles (
+            id INTEGER PRIMARY KEY, vin TEXT UNIQUE, make TEXT, model TEXT, trim TEXT,
+            year INTEGER, mileage_km INTEGER, inventory_status TEXT
+        );
+        CREATE TABLE IF NOT EXISTS parts (
+            id INTEGER PRIMARY KEY, part_number TEXT, name TEXT, source TEXT,
+            donor_vehicle_id INTEGER, location TEXT, condition TEXT, lead_time_days INTEGER,
+            cost REAL, available INTEGER, safety_critical INTEGER,
+            fits_make TEXT, fits_model TEXT, fits_year_from INTEGER, fits_year_to INTEGER
+        );
+    """)
+    conn.executemany(
+        "INSERT INTO vehicles (id, vin, make, model, trim, year, mileage_km, inventory_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            (1, "DEMO0000000000002", "Ford", "F-150", "XLT", 2021, 52000, "for_sale"),
+            (2, "DEMO0000000000006", "Alfa Romeo", "Giulia", None, 2017, 142000, "customer_owned"),
+            (3, "DEMO0000000000007", "Alfa Romeo", "Giulia", None, 2018, 168000, "donor"),
+        ],
+    )
+    conn.executemany(
+        "INSERT INTO parts (part_number, name, source, donor_vehicle_id, location, condition, lead_time_days, "
+        "cost, available, safety_critical, fits_make, fits_model, fits_year_from, fits_year_to) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            ("WR-GIULIA-DRV", "Driver window regulator", "donor_vehicle", 3, "Our lot", "used-good", 0, 120, 1, 0,
+             "Alfa Romeo", "Giulia", 2017, 2019),
+            ("WR-GIULIA-DRV", "Driver window regulator", "salvage_yard", None, "Calgary, AB", "used-good", 2, 180, 1, 0,
+             "Alfa Romeo", "Giulia", 2017, 2019),
+            ("WR-GIULIA-DRV", "Driver window regulator", "new_oem", None, "Italy", "new", 21, 410, 1, 0,
+             "Alfa Romeo", "Giulia", 2017, 2019),
+            ("AIRBAG-GIULIA-DRV", "Driver airbag module", "donor_vehicle", 3, "Our lot", "used-good", 0, None, 1, 1,
+             "Alfa Romeo", "Giulia", 2017, 2019),
+        ],
+    )
+    conn.commit()
+    conn.close()
+
+    # Manual sync picks up the backend tables; running a second time is idempotent.
+    first = client.post("/api/sync/backend").json()
+    assert first == {"vehicles_imported": 1, "parts_imported": 2}
+    second = client.post("/api/sync/backend").json()
+    assert second == {"vehicles_imported": 0, "parts_imported": 0}
+
+    # Only the donor Giulia is imported; the for-sale F-150 and customer-owned car are not.
+    vins = {v["vin"] for v in client.get("/api/vehicles").json()}
+    assert "DEMO0000000000007" in vins
+    assert "DEMO0000000000002" not in vins
+    assert "DEMO0000000000006" not in vins
+
+    # DEMO* VINs never call NHTSA or VinAudit even when online with keys set.
+    monkeypatch.setattr(config, "ONLINE", True)
+    monkeypatch.setattr(config, "VEHICLE_IMAGES_API_KEY", "k")
+    monkeypatch.setattr(config, "MARKET_VALUES_API_KEY", "k")
+    monkeypatch.setattr(vinlib.httpx, "get", lambda *a, **k: (_ for _ in ()).throw(AssertionError("vPIC called")))
+    monkeypatch.setattr(images.httpx, "get", lambda *a, **k: (_ for _ in ()).throw(AssertionError("Images called")))
+    monkeypatch.setattr(market.httpx, "get", lambda *a, **k: (_ for _ in ()).throw(AssertionError("Market called")))
+
+    assert client.get("/api/images/DEMO0000000000007").status_code == 404
+    assert client.get("/api/vin/DEMO0000000000006").status_code == 200
+
+    # Maria's 2017 Giulia matches the donor driver window regulator as a confirmed fit, saving $290 vs $410 OEM.
+    reg_res = search(client, category="window_regulator", vin="DEMO0000000000006",
+                     year=2017, make="Alfa Romeo", model="Giulia")
+    assert len(reg_res["matches"]) == 1
+    m = reg_res["matches"][0]
+    assert m["part_number"] == "WR-GIULIA-DRV"
+    assert m["match_type"] == "confirmed"
+    assert m["price"] == 120.0
+    assert m["new_price"] == 410.0
+    assert m["savings"] == 290.0
+
+    # The safety-critical airbag never matches, and is labeled "not reusable, safety part" in parts list.
+    airbag_res = search(client, category="airbag", vin="DEMO0000000000006",
+                        year=2017, make="Alfa Romeo", model="Giulia")
+    assert airbag_res["matches"] == []
+    parts = client.get("/api/parts").json()
+    airbag = next(p for p in parts if p.get("part_number") == "AIRBAG-GIULIA-DRV")
+    assert airbag["safety_critical"] is True
+    assert airbag["safety_note"] == "not reusable, safety part"

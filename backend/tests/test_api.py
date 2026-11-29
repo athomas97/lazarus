@@ -143,3 +143,68 @@ def test_secretary_endpoints(client):
     assert log["outcome"] == "simulated" and log["employee_name"] == "Priya Shah"
     assert "Lazarus" in log["transcript"][0]["text"]
     assert client.get("/api/callbacks").json() == []
+
+
+def test_morning_report_reflects_approval_changes(client, inventory_db):
+    endpoint = "/api/employees/E001/morning-report"
+    initial = client.get(endpoint).json()
+    assert initial["pending_action_ids"] == []
+    assert client.get("/api/employees/unknown/morning-report").status_code == 404
+    assert client.post("/api/leads/L001/revive?wait=true").status_code == 202
+    [action] = client.get("/api/actions?status=pending_approval").json()
+    action_id = action["action_id"]
+
+    queued = client.get(endpoint).json()
+    assert queued["pending_action_ids"] == [action_id]
+    assert ("Approvals", action_id) in {(item["category"], item["record_id"]) for item in queued["attention_items"]}
+    assert all(item["record_id"] != "L001" for item in queued["attention_items"])
+
+    assert client.post(f"/api/actions/{action_id}/approve").status_code == 200
+    updated = client.get(endpoint).json()
+    assert updated["pending_action_ids"] == []
+    assert all(item["record_id"] != action_id for item in updated["attention_items"])
+
+
+def test_parts_chat_uses_current_fitment_and_follows_year_changes(client, inventory_db):
+    endpoint = "/api/parts/ask"
+    response = client.post(endpoint, json={"question": "Need a driver-side window regulator for a 2018 Giulia."})
+    assert response.status_code == 200
+    fit = response.json()
+    assert fit["status"] == "available"
+    assert [(item["part_number"], item["location"]) for item in fit["matches"]] == [
+        ("WR-GIULIA-DRV", "Test lot"),
+    ]
+    later = client.post(endpoint, json={"question": "What about 2005?", "context": fit["context"]}).json()
+    assert later["status"] == "no_match" and later["matches"] == []
+    assert later["context"]["year"] == 2005 and later["context"]["model"] == "Giulia"
+
+
+def test_staff_draft_from_chat_through_simulated_send(client):
+    endpoint = "/api/parts/ask"
+    question = client.post(endpoint, json={"question": "Draft a parts update for S102."}).json()
+    assert question["status"] == "clarify" and not question["action_id"]
+    answer = client.post(endpoint, json={"question": "It should arrive in 2 days.", "context": question["context"]}).json()
+    assert answer["status"] == "available" and not answer["context"]["drafting_update"]
+    action_id = answer["action_id"]
+    [draft] = client.get("/api/actions?status=pending_approval").json()
+    assert draft["action_id"] == action_id and draft["entity"]["service_id"] == "S102"
+    action = f"/api/actions/{action_id}"
+
+    assert client.post(f"{action}/send", json={"revision": 1}).status_code == 409
+    edit = client.patch(f"{action}/draft", json={"revision": 1, "text": "Hi Maria, the ETA is two days."})
+    assert edit.status_code == 200 and edit.json()["draft_revision"] == 2
+    assert client.post(f"{action}/approve", json={"revision": 1}).status_code == 409
+    approved = client.post(f"{action}/approve", json={"revision": 2})
+    assert approved.status_code == 200 and approved.json()["status"] == "approved"
+    sent = client.post(f"{action}/send", json={"revision": 2})
+    assert sent.status_code == 200 and sent.json()["sent_at"]
+    repeated = client.post(f"{action}/send", json={"revision": 2})
+    assert repeated.json()["sent_at"] == sent.json()["sent_at"]
+
+
+def test_rejected_staff_draft_cannot_be_sent(client):
+    answer = client.post("/api/parts/ask", json={"question": "Draft a message for S102 with an ETA of 2 days."}).json()
+    action = f"/api/actions/{answer['action_id']}"
+    rejected = client.post(f"{action}/reject", json={"reason": "Verify the ETA first."})
+    assert rejected.status_code == 200 and rejected.json()["status"] == "rejected"
+    assert client.post(f"{action}/send", json={"revision": 1}).status_code == 409

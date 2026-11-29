@@ -21,12 +21,12 @@ WORKDIR /app
 COPY orchestrator/ orchestrator/
 COPY parts-mcp/ parts-mcp/
 COPY backend/ backend/
+COPY parts-reuse/app/ parts-reuse/app/
 WORKDIR /app/backend
 EXPOSE 8000
 
 # Seed a fresh demo database inside the build, separate from any local database.
 FROM base AS demo-data
-COPY parts-reuse/app/ /app/parts-reuse/app/
 COPY parts-reuse/data/snapshot.json /app/parts-reuse/data/snapshot.json
 RUN uv pip install --system -r requirements.txt "httpx>=0.27" && python seeds.py \
     && PYTHONPATH=/app/parts-reuse OFFLINE_MODE=1 python -c "from contextlib import closing; from app.db import connect, init; exec('with closing(connect()) as db: init(db)')"

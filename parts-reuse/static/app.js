@@ -135,7 +135,9 @@ async function loadStock() {
   const mine = await api(`/api/parts?dealership_id=${HOME}`);
   $("#stock-details summary").textContent = `Our parts in stock (${mine.filter((p) => p.status === "available").length})`;
   $("#ourstock").innerHTML = mine.length ? `<table><tr><th>Part</th><th>From</th><th>Price</th><th>Status</th><th>Shared</th></tr>
-    ${mine.map((p) => `<tr><td>${esc(p.part_name)}</td><td>${esc(carName(p))}</td><td>${p.status === "available"
+    ${mine.map((p) => `<tr><td>${esc(p.part_name)}${p.safety_critical ? ` <span class="pill">not reusable, safety part</span>` : ""}</td><td>${esc(carName(p))}</td><td>${p.safety_critical
+      ? `<span class="muted">not reusable, safety part</span>`
+      : p.status === "available"
         ? `<input class="price" type="number" min="1" step="10" value="${Math.round(p.price)}" data-price="${p.id}" aria-label="Price">`
         : money(p.price)}</td>
       <td>${p.status}</td><td><input type="checkbox" data-share="${p.id}" ${p.shared ? "checked" : ""}></td></tr>`).join("")}</table>`

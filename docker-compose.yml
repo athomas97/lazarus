@@ -1,0 +1,67 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: dev
+    env_file:
+      - path: ./orchestrator/.env
+        required: false
+    environment:
+      DATABASE_URL: sqlite:////data/lazarus.db
+      LAZARUS_DATABASE_PATH: /data/lazarus.db
+      LAZARUS_FAKE: ${LAZARUS_FAKE:-1}
+    volumes:
+      - lazarus_data:/data
+    ports:
+      - "8001:8000"
+    # Seed only when the team's vehicles table is missing or empty; never touch pr_* tables.
+    command:
+      - /bin/sh
+      - -c
+      - |
+        python -c "
+        import os, sqlite3, subprocess, sys
+        db = '/data/lazarus.db'
+        need_seed = True
+        if os.path.exists(db):
+            conn = sqlite3.connect(db)
+            try:
+                has_tbl = conn.execute(\"SELECT 1 FROM sqlite_master WHERE type='table' AND name='vehicles'\").fetchone()
+                if has_tbl and conn.execute('SELECT COUNT(*) FROM vehicles').fetchone()[0] > 0:
+                    need_seed = False
+            finally:
+                conn.close()
+        if need_seed:
+            subprocess.check_call(['uv', 'run', '--with', 'sqlalchemy', 'python', 'seeds.py'])
+        " && exec uvicorn lazarus_api.app:app_from_env --factory --host 0.0.0.0 --port 8000
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import sqlite3, sys; c = sqlite3.connect('/data/lazarus.db'); n = c.execute('SELECT COUNT(*) FROM vehicles').fetchone()[0]; sys.exit(0 if n > 0 else 1)"
+      interval: 2s
+      timeout: 5s
+      retries: 30
+      start_period: 3s
+
+  parts-reuse:
+    build:
+      context: ./parts-reuse
+      dockerfile: Dockerfile
+    env_file:
+      - path: ./parts-reuse/.env
+        required: false
+    environment:
+      DATABASE_URL: sqlite:////data/lazarus.db
+    volumes:
+      - lazarus_data:/data
+    ports:
+      - "8000:8000"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  lazarus_data:

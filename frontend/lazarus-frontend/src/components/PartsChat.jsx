@@ -53,7 +53,7 @@ export default function PartsChat({ onReview }) {
               <strong className="small">{role}</strong>
               {source && <span className="parts-chat-source small muted">{actionId ? 'Draft' : source === 'nemotron' ? 'Nemotron' : 'Local lookup'}</span>}
               <p>{text}</p>
-              {actionId && <button className="btn btn-ghost" onClick={onReview}>Review {actionId}</button>}
+              {actionId && <button className="btn btn-ghost" onClick={() => onReview(actionId)}>Review {actionId}</button>}
             </div>
           ))}
           {loading && <p className="small muted" role="status">Checking inventory…</p>}
