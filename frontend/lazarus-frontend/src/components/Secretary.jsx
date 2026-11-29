@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
+import { Alert, Button, Group, Modal, Stack, Text } from '@mantine/core'
+import { smsBudget, smsBudgetLabel } from '../sms.js'
 import DemoCallButton from './DemoCallButton.jsx'
 import { api } from '../api.js'
 import { AsyncButton, Empty, Pill } from './common.jsx'
@@ -17,7 +19,7 @@ const when = (iso) =>
  * on, the callbacks it scheduled, and every call it made. `tick` changes whenever the activity log moves,
  * so this view refreshes while a call is in progress.
  */
-export default function Secretary({ tick, telephony, onError }) {
+export default function Secretary({ smsEnabled, tick, telephony, onError }) {
   const [employees, setEmployees] = useState([])
   const [who, setWho] = useState('priya')
   const [briefing, setBriefing] = useState(null)
@@ -53,12 +55,15 @@ export default function Secretary({ tick, telephony, onError }) {
     <section className="secretary">
       <div className="card">
         <h2 className="sec-title">Secretary briefing</h2>
+        <Group align="start" mt="sm">
         {telephony && <DemoCallButton telephony={telephony}
           recipient={employees.find((item) => item.employee_id === 'priya')}
           onError={onError} onOpenCalls={() => {
             const history = document.getElementById('secretary-call-log')
             if (history) { history.open = true; history.scrollIntoView({ block: 'nearest' }) }
           }} />}
+          {smsEnabled && <BriefingSms />}
+        </Group>
       </div>
       <details className="secretary-options">
         <summary>Call another employee</summary>
@@ -175,6 +180,59 @@ export default function Secretary({ tick, telephony, onError }) {
       )}
       </details>
     </section>
+  )
+}
+
+function BriefingSms() {
+  const [preview, setPreview] = useState(null)
+  const [loading, setLoading] = useState(false)
+  const [sending, setSending] = useState(false)
+  const [error, setError] = useState('')
+  const [queued, setQueued] = useState(false)
+
+  async function loadPreview() {
+    setLoading(true)
+    setError('')
+    setQueued(false)
+    try { setPreview(await api.previewBriefingSms()) }
+    catch (err) { setError(err.message) }
+    finally { setLoading(false) }
+  }
+
+  async function send() {
+    setSending(true)
+    setError('')
+    try {
+      await api.sendBriefingSms(preview.token)
+      setPreview(null)
+      setQueued(true)
+    } catch (err) {
+      setPreview(null)
+      setError(err.message)
+    } finally {
+      setSending(false)
+    }
+  }
+
+  return (
+    <Stack gap={4}>
+      <Button variant="default" loading={loading} onClick={loadPreview}>Text me the briefing</Button>
+      {error && <Text size="sm" c="red" role="alert">{error}</Text>}
+      {queued && <Text size="sm" role="status">SMS queued by Twilio.</Text>}
+      <Modal opened={Boolean(preview)} onClose={() => { if (!sending) setPreview(null) }} title="Send briefing SMS"
+        withCloseButton={!sending} closeOnClickOutside={!sending} closeOnEscape={!sending}>
+        {preview && <Stack gap="sm">
+          <Text size="sm">To the demo phone ending in {preview.recipient_last4}</Text>
+          <Text>{preview.text}</Text>
+          <Text size="sm" c="dimmed">{smsBudgetLabel(smsBudget(preview.text))}</Text>
+          <Alert variant="light">Sends one real text through Twilio.</Alert>
+          <Group justify="flex-end">
+            <Button variant="default" disabled={sending} onClick={() => setPreview(null)}>Cancel</Button>
+            <Button loading={sending} disabled={smsBudget(preview.text).over} onClick={send}>Send SMS</Button>
+          </Group>
+        </Stack>}
+      </Modal>
+    </Stack>
   )
 }
 

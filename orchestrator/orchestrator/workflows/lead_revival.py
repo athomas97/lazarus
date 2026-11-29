@@ -53,6 +53,9 @@ async def run(ctx: Context, lead_id: str, pulse: str) -> Action | None:
         ctx.activity.record(AGENT, "guardrail", "a follow-up is already awaiting approval; skipped", entity=entity)
         return None
 
+    if not customer.accepts_written_messages:
+        ctx.activity.record(AGENT, "guardrail", "customer prefers a phone call; no written draft", entity=entity)
+        return None
     channel = customer.contact_preference
     user_context = json.dumps({
         "lead_id": lead_id,

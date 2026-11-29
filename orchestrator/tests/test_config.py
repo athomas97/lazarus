@@ -93,3 +93,22 @@ def test_fake_env_needs_no_keys():
     s = load_settings(fake_env({}))
     assert all(b.provider == "fake" and b.api_key is None for b in s.backends.values())
     assert s.parts_mcp_command
+
+
+def test_demo_live_calls_keep_demo_models_and_enable_twilio():
+    env = {
+        "LAZARUS_TELEPHONY": "twilio",
+        "TWILIO_ACCOUNT_SID": "test-account",
+        "TWILIO_AUTH_TOKEN": "test-token",
+        "TWILIO_FROM_NUMBER": "+16045550100",
+        "LAZARUS_PUBLIC_BASE_URL": "https://example.com",
+        "LAZARUS_BACKEND_VOICE_PROVIDER": "gemini",
+        "LAZARUS_BACKEND_VOICE_MODEL": "test-voice",
+        "LAZARUS_BACKEND_VOICE_API_KEY": "test-key",
+        "LAZARUS_BACKEND_VOICE_VOICE": "Kore",
+    }
+    assert load_settings(fake_env(env)).telephony == "simulated"
+    settings = load_settings(fake_env(env, live_calls=True))
+    assert settings.telephony == "twilio"
+    assert settings.backends["main"].provider == "fake"
+    assert settings.backends["voice"].provider == "fake"

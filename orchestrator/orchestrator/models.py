@@ -13,7 +13,7 @@ def utcnow() -> datetime:
 
 
 Pulse = Literal["healthy", "weak", "flatlining", "dead"]
-ContactPreference = Literal["sms", "email", "do_not_contact"]
+ContactPreference = Literal["sms", "email", "phone", "do_not_contact"]
 
 # ---------------------------------------------------------------- events
 
@@ -44,6 +44,10 @@ class Customer(BaseModel):
     @property
     def contactable(self) -> bool:
         return not self.opted_out and self.contact_preference != "do_not_contact"
+
+    @property
+    def accepts_written_messages(self) -> bool:
+        return self.contactable and self.contact_preference in ("sms", "email")
 
 
 class Lead(BaseModel):

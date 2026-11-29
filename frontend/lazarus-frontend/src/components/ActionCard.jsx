@@ -1,3 +1,4 @@
+import { smsBudget, smsBudgetLabel } from '../sms.js'
 import { useState } from 'react'
 import { ACTION_LABELS, money, time, vehicleName } from '../format.js'
 import { AsyncButton, Pill } from './common.jsx'
@@ -23,7 +24,7 @@ function Vehicles({ ids, inventory }) {
 
 function Recommendation({ action, inventory }) {
   const r = action.recommendation
-  if (!r) return null
+  if (!r || r.recipients) return null
   switch (action.type) {
     case 'parts_recovery': {
       const source =
@@ -119,13 +120,18 @@ function GuardrailReport({ report, collapsed }) {
     : <div className="guardrails"><h4>Guardrail checks</h4>{checks}</div>
 }
 
-export default function ActionCard({ action, inventory, onApprove, onReject, onEdit, onSend, onError, inDrawer }) {
+export default function ActionCard({ action, inventory, onApprove, onReject, onEdit, onSend, onError, inDrawer, onCall, serviceCalls = {} }) {
   const [rejecting, setRejecting] = useState(false)
   const [reason, setReason] = useState('')
   const [editMode, setEditMode] = useState(null)
   const [draftText, setDraftText] = useState('')
   const pending = action.status === 'pending_approval'
   const staffDraft = action.agent === 'staff_message_draft'
+  const recipients = action.recommendation?.recipients
+  const callContacts = action.recommendation?.call_contacts
+  const isSms = staffDraft && (action.recommendation?.channel === 'sms' || recipients?.some((item) => item.channel === 'sms'))
+  const budget = isSms ? smsBudget(action.draft_message ?? '') : null
+  const editBudget = isSms && editMode === 'direct' ? smsBudget(draftText) : null
   return (
     <article id={inDrawer ? undefined : `approvals-${action.action_id}`} tabIndex={-1} className={`card action action-${action.type}${inDrawer ? ' drawer-action' : ''}`}>
       <header className="action-head">
@@ -147,7 +153,30 @@ export default function ActionCard({ action, inventory, onApprove, onReject, onE
       </header>
 
       {action.reasoning_summary && <p className="summary">{action.reasoning_summary}</p>}
+      {recipients && (
+        <section aria-label="Message recipients">
+          <strong>Send to · {recipients.length}</strong>
+          <ul>{recipients.map((recipient) => (
+            <li key={recipient.kind + ':' + recipient.id}>{recipient.name} · {recipient.channel}</li>
+          ))}</ul>
+        </section>
+      )}
+      {callContacts?.length > 0 && (
+        <section aria-label="Separate calls">
+          <strong>Call separately · {callContacts.length}</strong>
+          <ul>{callContacts.map((contact) => {
+            const call = serviceCalls[contact.service_id]
+            return <li key={contact.customer_id}>
+              {contact.name} · {call ? (call.ended ? 'Simulated call ended' : 'Simulated call in progress') : 'Call not started'}
+              {contact.service_id && onCall && <button className="btn btn-ghost" onClick={() => onCall(contact.service_id)}>
+                Open service call
+              </button>}
+            </li>
+          })}</ul>
+        </section>
+      )}
       {action.draft_message && <blockquote className="draft">{action.draft_message}</blockquote>}
+      {budget && <p className="small">{smsBudgetLabel(budget)}</p>}
       <Recommendation action={action} inventory={inventory} />
       <GuardrailReport report={action.guardrail_report} collapsed={inDrawer} />
 
@@ -163,8 +192,9 @@ export default function ActionCard({ action, inventory, onApprove, onReject, onE
             value={draftText}
             onChange={(event) => setDraftText(event.target.value)}
           />
+          {editBudget && <p className="small">{smsBudgetLabel(editBudget)}</p>}
           <footer className="action-foot">
-            <AsyncButton variant="primary" onError={onError} disabled={!draftText.trim()} onClick={async () => {
+            <AsyncButton variant="primary" onError={onError} disabled={!draftText.trim() || editBudget?.over} onClick={async () => {
               await onEdit(action.action_id, action.draft_revision, draftText.trim(), editMode === 'rewrite')
               setEditMode(null)
             }}>
@@ -203,7 +233,7 @@ export default function ActionCard({ action, inventory, onApprove, onReject, onE
             </form>
           ) : (
             <>
-              <AsyncButton variant="primary" onError={onError} onClick={() => onApprove(action.action_id, action.draft_revision)}>
+              <AsyncButton variant="primary" onError={onError} disabled={budget?.over} onClick={() => onApprove(action.action_id, action.draft_revision)}>
                 Approve
               </AsyncButton>
               {staffDraft && (
@@ -211,9 +241,7 @@ export default function ActionCard({ action, inventory, onApprove, onReject, onE
                   <button className="btn btn-ghost" onClick={() => { setDraftText(action.draft_message); setEditMode('direct') }}>
                     Edit message
                   </button>
-                  <button className="btn btn-ghost" onClick={() => { setDraftText(''); setEditMode('rewrite') }}>
-                    Ask for edits
-                  </button>
+                  {!recipients && <button className="btn btn-ghost" onClick={() => { setDraftText(''); setEditMode('rewrite') }}>Ask for edits</button>}
                 </>
               )}
               <button className="btn btn-ghost" onClick={() => setRejecting(true)}>
@@ -229,7 +257,7 @@ export default function ActionCard({ action, inventory, onApprove, onReject, onE
       </footer>}
       {staffDraft && action.status === 'approved' && !action.sent_at && (
         <footer className="action-foot">
-          <AsyncButton variant="primary" onError={onError} onClick={() => onSend(action.action_id, action.draft_revision)}>
+          <AsyncButton variant="primary" onError={onError} disabled={budget?.over} onClick={() => onSend(action.action_id, action.draft_revision)}>
             Send (simulated)
           </AsyncButton>
         </footer>

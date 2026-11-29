@@ -10,13 +10,15 @@ import itertools
 import json
 import os
 import re
+import secrets
+import time
 import sqlite3
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -29,7 +31,10 @@ from orchestrator.workflows.lead_revival import compute_pulse
 from orchestrator.workflows.morning_report import MorningReport, generate_morning_report
 from orchestrator.workflows.service_call import VoiceCall
 from .parts_chat import ChatContext, PartsAnswer, PartsChatAnswer, PartsSearch, answer_parts_question, search_parts
+from . import briefing_sms
+from .sms import sms_size
 from . import customer_drafts as drafts
+from . import message_audience as audiences
 
 OrchestratorFactory = Callable[[], Awaitable[Orchestrator]]
 
@@ -38,7 +43,13 @@ CALL_TURN_TIMEOUT_S = 90
 
 def default_factory(fake: bool) -> OrchestratorFactory:
     async def build() -> Orchestrator:
-        return await Orchestrator.from_env(load_env(os.environ.get("LAZARUS_ENV_FILE", ".env")), fake=fake)
+        live_calls = fake and env_flag("LAZARUS_DEMO_LIVE_CALLS")
+        return await Orchestrator.from_env(
+            load_env(os.environ.get("LAZARUS_ENV_FILE", ".env")),
+            fake=fake,
+            demo_live_calls=live_calls,
+            start_scheduler=False if live_calls else None,
+        )
 
     return build
 
@@ -77,6 +88,10 @@ class CallPreferenceIn(BaseModel):
     consent: bool | None = None
 
 
+class BriefingSmsIn(BaseModel):
+    token: str = Field(min_length=32, max_length=80)
+
+
 class PartsQuestionIn(BaseModel):
     question: str = Field(min_length=1, max_length=300)
     context: ChatContext | None = None
@@ -92,6 +107,8 @@ class State:
         self.orch: Orchestrator | None = None
         self.calls: dict[str, ActiveCall] = {}
         self.call_ids = itertools.count(1)
+        self.sms_preview: tuple[str, str, float] | None = None
+        self.sms_last_attempt: float | None = None
 
     async def start(self) -> None:
         self.orch = await self.factory()
@@ -100,6 +117,7 @@ class State:
         for active in list(self.calls.values()):
             await active.end()
         self.calls.clear()
+        self.sms_preview = None
         if self.orch:
             await self.orch.shutdown()
             self.orch = None
@@ -175,7 +193,49 @@ def create_app(factory: OrchestratorFactory | None = None, *, fake: bool = False
     async def health():
         o = orch()
         return {"status": "ok", "fake": state.fake, "parts_mcp_connected": o.parts_mcp_connected,
-                "tools": sorted(o.ctx.registry.names())}
+                "message_audience": state.fake, "briefing_sms": env_flag("LAZARUS_DEMO_BRIEFING_SMS"), "tools": sorted(o.ctx.registry.names())}
+
+    def briefing_sms_recipient(request: Request):
+        if not env_flag("LAZARUS_DEMO_BRIEFING_SMS"):
+            raise HTTPException(404, "Briefing SMS is disabled.")
+        if request.url.hostname not in {"127.0.0.1", "localhost", "::1"}:
+            raise HTTPException(403, "Briefing SMS is available in the local demo.")
+        if request.method == "POST" and request.headers.get("origin") != str(request.base_url).rstrip("/"):
+            raise HTTPException(403, "Open the local Console to send the briefing.")
+        current = orch()
+        employee = current.ctx.repos.employees.get("priya")
+        settings = current.ctx.settings
+        if not (employee and employee.phone and
+                current.get_call_preference(employee.employee_id).consent_recorded_at and
+                settings.twilio_account_sid and settings.twilio_auth_token and settings.twilio_from_number):
+            raise HTTPException(409, "Configure the demo recipient and Twilio sender first.")
+        return current.ctx, employee.phone
+
+    @app.get("/api/briefing-sms")
+    async def preview_briefing_sms(request: Request):
+        ctx, recipient = briefing_sms_recipient(request)
+        report = await generate_morning_report(ctx, "E001")
+        text = briefing_sms.render_briefing_sms(ctx, report)
+        token = secrets.token_urlsafe(32)
+        state.sms_preview = token, text, time.monotonic() + 300
+        return {"text": text, "recipient_last4": recipient[-4:], "token": token}
+
+    @app.post("/api/briefing-sms", status_code=202)
+    async def send_briefing_sms(request: Request, body: BriefingSmsIn):
+        ctx, recipient = briefing_sms_recipient(request)
+        preview = state.sms_preview
+        now = time.monotonic()
+        if not preview or not secrets.compare_digest(body.token, preview[0]) or now > preview[2]:
+            raise HTTPException(409, "Preview the briefing again before sending.")
+        if state.sms_last_attempt is not None and now - state.sms_last_attempt < 60:
+            raise HTTPException(429, "Wait one minute before sending another briefing text.")
+        used, limit = sms_size(preview[1])
+        if used > limit:
+            raise HTTPException(422, "The briefing is too long for one SMS.")
+        state.sms_preview = None
+        state.sms_last_attempt = now
+        await asyncio.to_thread(briefing_sms.send_sms, ctx.settings, recipient, preview[1])
+        return {"status": "queued"}
 
     @app.get("/api/config")
     async def config():
@@ -245,6 +305,21 @@ def create_app(factory: OrchestratorFactory | None = None, *, fake: bool = False
             raise HTTPException(404, "Demo customer drafts unavailable.")
         return drafts.make_draft(orch().ctx, service_id, text=body.text)
 
+    @app.post("/api/message-audience/preview")
+    async def preview_message_audience(body: audiences.AudienceIn):
+        if not state.fake:
+            raise HTTPException(404, "Demo message drafting unavailable.")
+        audience = audiences.resolve_audience(orch().ctx, body.audience)
+        key = os.environ.get("OPENROUTER_API_KEY") if env_flag("LAZARUS_PARTS_LIVE_AI") else None
+        text = await audiences.write_message(body.topic, audience.recipients, key) if audience.recipients else ""
+        return {**audience.model_dump(), "text": text}
+
+    @app.post("/api/message-audience/draft", status_code=201)
+    async def save_message_audience(body: audiences.AudienceDraftIn) -> Action:
+        if not state.fake:
+            raise HTTPException(404, "Demo message drafting unavailable.")
+        return drafts.make_audience_draft(orch().ctx, body.recipients, body.text, body.call_contacts)
+
     @app.get("/api/customer-directory")
     def customer_directory(q: str = Query(default="", max_length=80)):
         if not state.fake:
@@ -269,7 +344,7 @@ def create_app(factory: OrchestratorFactory | None = None, *, fake: bool = False
                 "repairs": [
                     {"service_id": repair.service_id, "vehicle": f"{repair.vehicle.year} {repair.vehicle.make} {repair.vehicle.model}"}
                     for repair in ctx.repos.services.list()
-                    if customer.contactable and repair.customer_id == customer.customer_id
+                    if customer.accepts_written_messages and repair.customer_id == customer.customer_id
                 ],
             })
             if len(results) == 20:
@@ -308,7 +383,7 @@ def create_app(factory: OrchestratorFactory | None = None, *, fake: bool = False
                 customer = orch().ctx.repos.customers.get(customer_id)
                 repairs = [
                     repair for repair in orch().ctx.repos.services.list()
-                    if customer and customer.contactable and repair.customer_id == customer_id
+                    if customer and customer.accepts_written_messages and repair.customer_id == customer_id
                 ]
                 repair_ids = [repair.service_id for repair in repairs]
                 if reference and reference[0].upper() in repair_ids:
@@ -497,7 +572,7 @@ def create_app(factory: OrchestratorFactory | None = None, *, fake: bool = False
             if not state.fake:
                 raise HTTPException(404, "Demo customer drafts unavailable.")
             drafts.get_draft(orch().ctx, action_id, body.revision if body else None)
-            drafts.draft_facts(orch().ctx, action.entity["service_id"])
+            drafts.validate_delivery(orch().ctx, action)
         return await decide(orch().approve, action_id)
 
     @app.patch("/api/actions/{action_id}/draft")

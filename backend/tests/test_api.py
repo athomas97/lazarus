@@ -310,7 +310,7 @@ def test_service_message_composer_uses_record_and_only_queues_on_save(client):
     assert client.get("/api/actions").json() == before
     assert client.post(endpoint, json={"text": "   "}).status_code == 422
 
-    edited = message + " Thanks for your patience."
+    edited = message.replace("Hi Maria", "Hello Maria")
     response = client.post(endpoint, json={"text": edited})
     assert response.status_code == 201
     saved = response.json()
@@ -343,3 +343,121 @@ def test_console_page_paths_serve_frontend_without_catching_unknown_api(tmp_path
             response = client.get(f"/{page}", follow_redirects=False)
             assert response.status_code == 200 and response.text == "<title>Lazarus</title>"
         assert client.get("/api/unknown").status_code == 404
+
+
+def test_free_text_message_audience_and_approval(client):
+    endpoint = "/api/message-audience"
+    assert client.post("/api/leads/L001/revive?wait=true").status_code == 202
+    before = client.get("/api/actions").json()
+    result = client.post(f"{endpoint}/preview", json={
+        "audience": "pending leads and Priya Shah", "topic": "Saturday hours start at 10 a.m.",
+    })
+    assert result.status_code == 200
+    preview = result.json()
+    assert [(item["kind"], item["name"]) for item in preview["recipients"]] == [
+        ("customer", "Jake Morrison"), ("employee", "Priya Shah"),
+    ]
+    assert "Saturday hours start at 10 a.m." in preview["text"]
+    assert client.get("/api/actions").json() == before
+
+    saved = client.post(f"{endpoint}/draft", json=preview)
+    assert saved.status_code == 201
+    action = saved.json()
+    url = f"/api/actions/{action['action_id']}"
+    assert client.post(f"{url}/send", json={"revision": 1}).status_code == 409
+    assert client.post(f"{url}/approve", json={"revision": 1}).status_code == 200
+    first_send = client.post(f"{url}/send", json={"revision": 1}).json()
+    assert first_send["sent_at"]
+    assert client.post(f"{url}/send", json={"revision": 1}).json()["sent_at"] == first_send["sent_at"]
+
+
+def test_audience_filters_exclude_opt_out_and_recheck_delivery(client):
+    endpoint = "/api/message-audience"
+    topic = "Our showroom opens at 10."
+    result = client.post(f"{endpoint}/preview", json={"audience": "dead leads", "topic": topic})
+    assert result.status_code == 422
+    result = client.post(f"{endpoint}/preview", json={
+        "audience": "leads with at least 8 days since contact", "topic": topic,
+    })
+    assert result.status_code == 200
+    preview = result.json()
+    assert [person["name"] for person in preview["recipients"]] == ["Jake Morrison"]
+    ctx = client.app.state.lazarus.orch.ctx
+    ctx.repos.customers.set_opted_out("C001")
+    assert client.post(f"{endpoint}/draft", json=preview).status_code == 409
+
+
+def test_audience_sms_enforces_single_segment(client):
+    endpoint = "/api/message-audience"
+    preview = client.post(f"{endpoint}/preview", json={
+        "audience": "Noah Fischer", "topic": "Saturday hours start at 10.",
+    }).json()
+    for body in ("a" * 161, "^" * 81, "🛠" * 36):
+        assert client.post(f"{endpoint}/draft", json={**preview, "text": body}).status_code == 422
+
+    saved = client.post(f"{endpoint}/draft", json={**preview, "text": "^" * 80})
+    assert saved.status_code == 201
+    draft_url = f"/api/actions/{saved.json()['action_id']}/draft"
+    assert client.patch(draft_url, json={"text": "a" * 161, "revision": 1}).status_code == 422
+
+    email = client.post(f"{endpoint}/preview", json={
+        "audience": "Emily Tran", "topic": "Saturday hours start at 10.",
+    }).json()
+    assert client.post(f"{endpoint}/draft", json={**email, "text": "a" * 161}).status_code == 201
+
+
+def test_phone_preference_does_not_fall_back_to_written_messages(client):
+    service = next(item for item in client.get("/api/service-requests").json() if item["service_id"] == "S107")
+    assert service["customer"]["contact_preference"] == "phone"
+    assert client.get("/api/service-requests/S107/customer-draft").status_code == 409
+    assert client.post("/api/service-requests/S107/customer-draft", json={"text": "Update"}).status_code == 409
+    preview = client.post("/api/message-audience/preview", json={
+        "audience": "Liam Chen", "topic": "Parts update",
+    }).json()
+    assert preview["recipients"] == [] and preview["text"] == ""
+    assert preview["call_contacts"] == [{"name": "Liam Chen", "customer_id": "C012", "service_id": "S107"}]
+    all_leads = client.post("/api/message-audience/preview", json={
+        "audience": "all leads", "topic": "Saturday hours",
+    }).json()
+    assert len(all_leads["recipients"]) == 5 and all_leads["opted_out_count"] == 1
+    assert all_leads["call_contacts"] == preview["call_contacts"]
+    assert client.get("/api/actions").json() == []
+
+    payload = {**all_leads, "call_contacts": [{**all_leads["call_contacts"][0], "service_id": "S102"}]}
+    assert client.post("/api/message-audience/draft", json=payload).status_code == 409
+
+    saved = client.post("/api/message-audience/draft", json=all_leads)
+    assert saved.status_code == 201
+    action = saved.json()
+    assert action["recommendation"]["call_contacts"] == preview["call_contacts"]
+    assert len(action["recommendation"]["recipients"]) == 5
+
+
+def test_briefing_sms_preview_does_not_send_and_confirmation_is_one_time(monkeypatch):
+    from lazarus_api import briefing_sms
+    from lazarus_api.sms import sms_size
+
+    monkeypatch.setenv("LAZARUS_DEMO_BRIEFING_SMS", "1")
+    sent = []
+    monkeypatch.setattr(briefing_sms, "send_sms", lambda settings, number, body: sent.append((number, body)))
+
+    async def factory():
+        return await Orchestrator.from_env(fake_env({
+            "DEMO_MANAGER_PHONE": "+16045550123",
+            "TWILIO_ACCOUNT_SID": "test-account",
+            "TWILIO_AUTH_TOKEN": "test-token",
+            "TWILIO_FROM_NUMBER": "+16045550100",
+        }), mcp_transport=parts_server)
+
+    with TestClient(create_app(factory, fake=True), base_url="http://localhost:8080") as client:
+        preview = client.get("/api/briefing-sms").json()
+        assert sent == [] and preview["recipient_last4"] == "0123"
+        assert "19 days" in preview["text"]
+        used, limit = sms_size(preview["text"])
+        assert used <= limit == 160
+        payload = {"token": preview["token"]}
+        assert client.post("/api/briefing-sms", json=payload).status_code == 403
+        headers = {"Origin": "http://localhost:8080"}
+        assert client.post("/api/briefing-sms", json=payload, headers=headers).status_code == 202
+        assert client.post("/api/briefing-sms", json=payload, headers=headers).status_code == 409
+        assert sent == [("+16045550123", preview["text"])]

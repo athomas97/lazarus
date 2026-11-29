@@ -2,10 +2,36 @@
 import { useEffect, useRef, useState } from 'react'
 import { Badge, Button, Drawer, Group, Loader, Paper, Stack, Text, Textarea, TextInput } from '@mantine/core'
 import { IconArrowRight, IconTool } from '@tabler/icons-react'
-import { api } from '../api.js'
+import AudienceComposer from './AudienceComposer.jsx'
+import { api, prepareAudienceDraft } from '../api.js'
 
 const EXAMPLE = 'Need a driver-side window regulator for a Giulia.'
 const EVER_OPENED = 'lazarus-clippy-greeted'
+
+function audienceRequest(text) {
+  if (/\bS\d{3,}\b/i.test(text)) return null
+  const command = text.match(/^\s*(?:(?:please|can you|could you)\s+)*(?:draft|write|compose|send)\s+(?:(?:a|an|the)\s+)?(?:message|update|text|email)\b\s*(.*)$/is)
+  if (!command) return null
+  const tail = command[1].trim()
+  const scope = tail.match(/^(?:to|for)\s+(.+)$/is)?.[1]
+  if (!scope) {
+    return { audience: '', topic: tail.replace(/^(?:(?:about|regarding|saying|that says)\s+|:\s*)/i, '') }
+  }
+
+  const separator = /\s+(?:about|regarding|saying|that says)\s+|\s*:\s*/i.exec(scope)
+  if (separator) {
+    return { audience: scope.slice(0, separator.index).trim(), topic: scope.slice(separator.index + separator[0].length).trim() }
+  }
+
+  const group = scope.match(/^((?:(?:all|the)\s+)*(?:(?:active|dead|cold|healthy|weak|flatlining|hot|pending)\s+)?(?:leads|customers)|(?:the\s+)?(?:sales|parts|service|management)\s+(?:team|staff))\b\s*(.*)$/is)
+  if (group) {
+    return { audience: group[1].trim(), topic: group[2].replace(/^(?:on\s+|[,.-]\s*)/i, '').trim() }
+  }
+
+  const missingAudience = scope.match(/^(?:all\s+)?((?:our|the|a)\s+(?:new\s+)?(?:discount|promotion|offer|sale).*)$/is)
+  if (missingAudience) return { audience: '', topic: missingAudience[1] }
+  return { audience: scope, topic: '' }
+}
 
 export function Clippy({ opened, reducedMotion }) {
   const [greet, setGreet] = useState(false)
@@ -30,7 +56,8 @@ export function Clippy({ opened, reducedMotion }) {
   )
 }
 
-export default function PartsChat({ opened, onClose, onReview, reducedMotion, returnFocus, errorAlert }) {
+export default function PartsChat({ audienceEnabled, opened, onClose, onReview, onCall, reducedMotion, returnFocus, errorAlert }) {
+  const [composer, setComposer] = useState(null)
   const [question, setQuestion] = useState('')
   const [messages, setMessages] = useState([])
   const [loading, setLoading] = useState(false)
@@ -68,6 +95,17 @@ export default function PartsChat({ opened, onClose, onReview, reducedMotion, re
     setLoading(true)
     setMessages((previous) => [...previous, { role: 'You', text: text.trim() }])
     try {
+      const request = audienceEnabled && audienceRequest(text.trim())
+      if (request) {
+        setContext(null)
+        try {
+          const draft = request.audience && request.topic ? await prepareAudienceDraft(request.audience, request.topic) : null
+          setComposer({ ...request, draft })
+        } catch (err) {
+          setComposer({ ...request, error: err.message })
+        }
+        return
+      }
       const result = await api.askParts(text.trim(), context)
       setContext(result.context)
       setMessages((previous) => [...previous, { role: 'Clippy', text: result.answer, actionId: result.action_id }])
@@ -86,6 +124,13 @@ export default function PartsChat({ opened, onClose, onReview, reducedMotion, re
       transitionProps={{ transition: 'fade', duration: reducedMotion ? 0 : 140 }}>
       <Stack className="assistant-chat" gap="md">
         {errorAlert}
+        {composer ? (
+          <AudienceComposer initial={composer} onCall={onCall} onBack={() => setComposer(null)} onSaved={(id) => {
+            setComposer(null)
+            onReview(id)
+          }} />
+        ) : <>
+        {audienceEnabled && <Button variant="light" w="fit-content" onClick={() => setComposer({})}>Draft new message</Button>}
         <Button variant="default" w="fit-content" aria-expanded={directory} onClick={() => {
           setDirectory(!directory)
           if (!directory) { setCustomers([]); setLookupStatus('Loading customers…') }
@@ -137,10 +182,16 @@ export default function PartsChat({ opened, onClose, onReview, reducedMotion, re
           </Stack>
         )}
         <Stack component="form" gap="xs" onSubmit={(event) => { event.preventDefault(); void ask(question) }}>
-          <Textarea label="Ask a dealership question" placeholder="What would you like to check?" value={question} maxLength={300}
-            minRows={2} maxRows={5} autosize onChange={(event) => { setQuestion(event.currentTarget.value) }} />
+          <Textarea aria-label="Message Clippy" placeholder="Message Clippy…" value={question} maxLength={300}
+            minRows={2} maxRows={5} autosize onChange={(event) => setQuestion(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
+              event.preventDefault()
+              event.currentTarget.form?.requestSubmit()
+            }} />
           <Button type="submit" w="fit-content" disabled={loading || !question.trim()} rightSection={<IconArrowRight size={16} aria-hidden="true" />}>Ask</Button>
         </Stack>
+        </>}
       </Stack>
     </Drawer>
   )

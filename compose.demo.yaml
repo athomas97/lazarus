@@ -3,8 +3,8 @@
 #   Open http://localhost:8080
 #
 # Runs on fake AI backends by default (no keys, deterministic demo).
-# For real models and real phone calls: fill in orchestrator/.env, run `ngrok http 8765`, then
-#   docker compose -f compose.demo.yaml -f compose.live.yaml up --build   (fake mode never dials)
+# For live briefing calls on the demo Console: configure orchestrator/.env and run the voice tunnel, then
+#   docker compose -f compose.demo.yaml -f compose.live.yaml up --build
 name: lazarus-demo
 
 services:
@@ -25,9 +25,9 @@ services:
       PARTS_MCP_URL: http://parts-mcp:8001/mcp
       PARTS_MCP_COMMAND: ""
     ports:
-      - "${LAZARUS_DEMO_PORT:-8080}:8000"
-      # Twilio media stream: `ngrok http 8765` forwards phone audio here (LAZARUS_PUBLIC_BASE_URL).
-      - "8765:8765"
+      - "127.0.0.1:${LAZARUS_DEMO_PORT:-8080}:8000"
+      # Twilio requests call instructions from the voice tunnel on this port.
+      - "127.0.0.1:8765:8765"
     depends_on:
       parts-mcp:
         condition: service_healthy

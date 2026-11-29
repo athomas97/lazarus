@@ -90,7 +90,7 @@ def create_recovery_actions(ctx: Context, *, agent: str, service_id: str, cmp: d
         return actions
     service = ctx.repos.services.get(service_id)
     customer = ctx.repos.customers.get(service.customer_id) if service else None
-    if customer is None or not customer.contactable:
+    if customer is None or not customer.accepts_written_messages:
         ctx.activity.record(agent, "guardrail", "customer cannot be contacted; no customer update drafted", entity=entity)
     else:
         actions.append(ctx.create_action(Action(

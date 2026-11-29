@@ -57,6 +57,7 @@ function Workspace({ appearance, onAppearance }) {
   const [record, setRecord] = useState(null)
   const [approvalFilter, setApprovalFilter] = useState('pending_approval')
   const [callPanel, setCallPanel] = useState('secretary')
+  const [serviceCalls, setServiceCalls] = useState({})
   const [callServiceId, setCallServiceId] = useState(null)
   const [resetOpen, setResetOpen] = useState(false)
   const [resetting, setResetting] = useState(false)
@@ -193,6 +194,7 @@ function Workspace({ appearance, onAppearance }) {
     try {
       await api.reset()
       lastId.current = 0
+      setServiceCalls({})
       setDemoRevision((n) => n + 1)
       await Promise.all([refresh(), loadStatus()])
       setResetOpen(false)
@@ -279,8 +281,10 @@ function Workspace({ appearance, onAppearance }) {
                   <SegmentedControl value={callPanel} onChange={setCallPanel} data={[{ value: 'secretary', label: 'Secretary' }, { value: 'service', label: 'Service call' }]} aria-label="Call workspace" />
                 </Group>
                 <Suspense fallback={<Skeleton h={240} animate={!reducedMotion} aria-label="Loading calls" />}>
-                  {callPanel === 'secretary' && <Secretary tick={activityTick} telephony={config?.telephony} onError={setError} />}
-                  {callPanel === 'service' && <CallView services={services} serviceId={callServiceId} setServiceId={setCallServiceId} onChange={refresh} onError={setError} />}
+                  {callPanel === 'secretary' && <Secretary smsEnabled={health?.briefing_sms} tick={activityTick} telephony={config?.telephony} onError={setError} />}
+                  {callPanel === 'service' && <CallView services={services} serviceId={callServiceId} setServiceId={setCallServiceId}
+                    calls={serviceCalls} onCallChange={(id, call) => setServiceCalls((current) => ({ ...current, [id]: call }))}
+                    onChange={refresh} onError={setError} />}
                 </Suspense>
               </Stack>
             )}
@@ -301,13 +305,13 @@ function Workspace({ appearance, onAppearance }) {
             }))
             openRecord('approvals', draft.action_id, draft.status)
           } : undefined} />}
-          {selectedApproval && <ApprovalDetail key={selectedApproval.action_id} action={selectedApproval} inventory={inventory} refresh={() => refreshApproval(selectedApproval.action_id)} onError={setError} />}
+          {selectedApproval && <ApprovalDetail key={selectedApproval.action_id} action={selectedApproval} inventory={inventory} onCall={startServiceCall} serviceCalls={serviceCalls} refresh={() => refreshApproval(selectedApproval.action_id)} onError={setError} />}
           {record && !selectedLead && !selectedService && !selectedApproval && <Text c="dimmed">This record is no longer available.</Text>}
         </Stack>
       </Drawer>
 
-      {health?.fake && <PartsChat key={demoRevision} opened={chatOpen} onClose={() => { setChatOpen(false); setError('') }}
-        onReview={reviewDraft} reducedMotion={reducedMotion} returnFocus={!record} errorAlert={chatOpen ? errorAlert : null} />}
+      {health?.fake && <PartsChat key={demoRevision} audienceEnabled={health.message_audience} opened={chatOpen} onClose={() => { setChatOpen(false); setError('') }}
+        onCall={(id) => { setChatOpen(false); startServiceCall(id) }} onReview={reviewDraft} reducedMotion={reducedMotion} returnFocus={!record} errorAlert={chatOpen ? errorAlert : null} />}
       <Modal opened={diagnosticsOpen} onClose={() => setDiagnosticsOpen(false)} title="System status"
         closeButtonProps={{ 'aria-label': 'Close system status' }} transitionProps={transitionProps}>
         <Stack gap="sm">
