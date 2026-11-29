@@ -9,6 +9,7 @@ services:
         required: false
     environment:
       DATABASE_URL: sqlite:////data/lazarus.db
+      LAZARUS_DATABASE_PATH: /data/lazarus.db
       LAZARUS_FAKE: ${LAZARUS_FAKE:-1}
     volumes:
       - lazarus_data:/data

@@ -16,6 +16,7 @@ from orchestrator.context import Context
 from .desk_info import (
     PRIVATE_REQUEST, TOPICS, DeskTopic, answer_desk_question, local_desk_topic, safe_question,
 )
+from .reuse_catalog import reuse_catalog
 
 PARTS_MODEL = "nvidia/nemotron-3.5-lightning:free"
 TODAY = re.compile(r"\b(today|same[- ]day|asap)\b", re.IGNORECASE)
@@ -59,7 +60,10 @@ class PartMatch(BaseModel):
     name: str
     location: str
     source: str
-    lead_time_days: int
+    lead_time_days: int | None
+    fitment: str | None = None
+    price_cad: float | None = None
+    estimated_savings_cad: float | None = None
 
 
 class PartsAnswer(BaseModel):
@@ -80,6 +84,42 @@ def inventory_connection() -> sqlite3.Connection:
     db = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=2)
     db.row_factory = sqlite3.Row
     return db
+
+
+def search_reuse(search: PartsSearch) -> PartsAnswer | None:
+    modules = reuse_catalog()
+    if not modules or not all((search.part, search.year, search.make, search.model)):
+        return None
+    catalog, matching = modules
+    category = catalog.parse_part(search.part)
+    if not category:
+        return None
+    target = {"year": search.year, "make": search.make, "model": search.model, "engine": None}
+    with closing(inventory_connection()) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pr_parts'").fetchone():
+            return None
+        options = matching.find_matches(db, target, category, 1, include_images=False)
+    if not options:
+        return None
+    matches = [
+        PartMatch(
+            part_number=row["part_number"] or row["group_id"], name=row["part_name"], location=row["dealership_name"],
+            source="partner stock" if row["external"] else "our stock", lead_time_days=None,
+            fitment=row["match_type"], price_cad=row["price"], estimated_savings_cad=row["savings"],
+        )
+        for row in options[:5]
+    ]
+    labels = {"confirmed": "Listed fit", "possible": "Possible fit", "unlisted": "No listed fit"}
+    best = matches[0]
+    lines = [
+        f"{match.name} · {match.location} · CAD ${match.price_cad:,.0f} · {labels[match.fitment]}"
+        for match in matches[:3]
+    ]
+    if best.estimated_savings_cad and best.estimated_savings_cad > 0:
+        lines.append(f"Best-ranked option saves an estimated CAD ${best.estimated_savings_cad:,.0f}.")
+    timing = "I can’t confirm same-day availability." if search.needed_today else "Arrival dates aren’t listed."
+    lines.append(f"{timing} Have a technician verify fitment before use.")
+    return PartsAnswer(status="available", answer="Parts Reuse found these options:\n" + "\n".join(lines), matches=matches)
 
 
 def search_parts(search: PartsSearch) -> PartsAnswer:
@@ -114,10 +154,17 @@ def search_parts(search: PartsSearch) -> PartsAnswer:
         ).fetchall()
 
     if not rows:
+        match = search_reuse(search)
+        if match:
+            return match
         suffix = f" for a {search.year} {search.make} {search.model}" if search.year else ""
-        return PartsAnswer(status="no_match", answer=f"I found no inventory match for {search.part}{suffix}.")
+        part_label = search.part.replace("_", " ")
+        return PartsAnswer(status="no_match", answer=f"I found no inventory match for {part_label}{suffix}.")
     available = [row for row in rows if row["available"] and not row["safety_critical"] and not row["open_recall"]]
     if not available:
+        match = search_reuse(search)
+        if match:
+            return match
         return PartsAnswer(status="unavailable", answer="I found the part, but inventory has no available option to recommend.")
 
     part_numbers = list(dict.fromkeys(row["part_number"] for row in available))
@@ -126,7 +173,10 @@ def search_parts(search: PartsSearch) -> PartsAnswer:
         return PartsAnswer(status="clarify", answer=f"I found several matching parts. Which part number do you need? {choices}.")
 
     matches = [
-        PartMatch(**{field: row[field] for field in PartMatch.model_fields})
+        PartMatch(
+            part_number=row["part_number"], name=row["name"], location=row["location"],
+            source=row["source"], lead_time_days=row["lead_time_days"],
+        )
         for row in available[:5]
     ]
     best = matches[0]
@@ -152,7 +202,18 @@ def parse_local(question: str, previous: PartsSearch) -> PartsSearch:
     text = re.sub(r"\b(driver|passenger)-side\b", r"\1", question.casefold())
     with closing(inventory_connection()) as db:
         catalog = db.execute("SELECT DISTINCT part_number, name FROM parts").fetchall()
-        vehicles = db.execute("SELECT DISTINCT fits_make AS make, fits_model AS model FROM parts WHERE fits_make IS NOT NULL").fetchall()
+        vehicles = db.execute(
+            "SELECT DISTINCT fits_make AS make, fits_model AS model FROM parts WHERE fits_make IS NOT NULL"
+        ).fetchall()
+        trims = []
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pr_vehicles'").fetchone():
+            vehicles += db.execute("SELECT DISTINCT make, model FROM pr_vehicles").fetchall()
+            trims = db.execute("SELECT DISTINCT make, model, trim FROM pr_vehicles WHERE trim IS NOT NULL").fetchall()
+    reuse = reuse_catalog()
+    if reuse:
+        vehicle_pairs = {(row["make"], row["model"]) for row in vehicles}
+        vehicle_pairs.update((make, model) for group in reuse[0].FITMENT_GROUPS for make, model, *_ in group["fits"])
+        vehicles = [dict(make=make, model=model) for make, model in sorted(vehicle_pairs)]
 
     def mentioned(term: str) -> bool:
         return re.search(r"(?<![\w-])" + re.escape(term.casefold()) + r"(?![\w-])", text) is not None
@@ -171,19 +232,36 @@ def parse_local(question: str, previous: PartsSearch) -> PartsSearch:
         }
         part = next((phrase for phrase in sorted(phrases, key=lambda phrase: (-len(phrase), phrase)) if mentioned(phrase)), None)
     if not part:
-        # Recognize an unknown part number without mistaking a model year for one.
-        identifier = re.search(r"\b(?=[a-z0-9-]*[a-z])(?=[a-z0-9-]*\d)[a-z0-9]+(?:-[a-z0-9]+)*\b", text)
-        part = identifier[0] if identifier else None
+        part = reuse[0].parse_part(question) if reuse else None
 
     year_match = re.search(r"\b(?:19\d{2}|20\d{2}|2100)\b", text)
     year = int(year_match[0]) if year_match else None
     model_matches = [row for row in vehicles if mentioned(row["model"])]
     vehicle = next((row for row in model_matches if mentioned(row["make"])), None)
+    if not vehicle:
+        for row in trims:
+            trim_code = row["trim"].split()[0] if row["trim"].split() else ""
+            if re.fullmatch(r"[A-Za-z]+\d{2,}", trim_code) and mentioned(trim_code) and mentioned(row["make"]):
+                vehicle = row
+                break
     # A catalog model name uniquely identifies its make unless other vehicle text was supplied.
     if not vehicle and len(model_matches) == 1:
         candidate = model_matches[0]
         if re.search(r"\bfor\s+(?:(?:a|an|the)\s+)?(?:\d{4}\s+)?" + re.escape(candidate["model"].casefold()) + r"\b", text):
             vehicle = candidate
+
+    if not part and vehicle:
+        # Keep a named part even when the catalog has no entry for it.
+        phrase = re.search(r"^(.{1,80}?)\s+for\s+", text)
+        if phrase:
+            name = re.sub(r"^.*?\b(have|need|find|stock|carry|looking)\s+", "", phrase[1])
+            name = re.sub(r"^(a|an|the|any|some)\s+", "", name).strip()
+            if name and name not in {"a", "an", "the", "any", "some", "part", "parts"}:
+                part = name
+    if not part and not vehicle:
+        # Recognize an unknown part number without mistaking a model year for one.
+        identifier = re.search(r"\b(?=[a-z0-9-]*[a-z])(?=[a-z0-9-]*\d)[a-z0-9]+(?:-[a-z0-9]+)*\b", text)
+        part = identifier[0] if identifier else None
 
     needed_today = bool(TODAY.search(text))
     vehicle_hint = re.search(re.escape(part.casefold()) + r"\s+for\s+([\w -]{1,40})", text) if part else None

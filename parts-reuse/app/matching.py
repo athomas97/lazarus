@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 
-from . import catalog, images
+from . import catalog
 
 CONFIRMED_BASE = 0.90
 POSSIBLE_BASE = 0.50
@@ -103,8 +103,12 @@ def score(group: dict, part: dict, donor: dict, target: dict, possible: bool) ->
     return round(max(0.05, min(0.99, conf)), 2), reasons
 
 
-def find_matches(db, target: dict, category: str, home_dealership_id: int, include_network: bool = True) -> list[dict]:
+def find_matches(db, target: dict, category: str, home_dealership_id: int, include_network: bool = True,
+                 *, include_images: bool = True) -> list[dict]:
     """Rank available parts for ``target`` (year/make/model/trim/engine) in ``category``."""
+    if include_images:
+        from . import images
+
     confirmed = {g["id"]: g for g in catalog.groups_fitting(target["make"], target["model"], target["year"], category)}
     possible = {g["id"]: g for g in catalog.same_generation(target["make"], target["model"], target["year"], category)}
     group_ids = list(confirmed) + list(possible) + [catalog.GENERIC_PREFIX + category]
@@ -174,7 +178,8 @@ def find_matches(db, target: dict, category: str, home_dealership_id: int, inclu
             "reasons": reasons,
             "checklist": build_checklist(group, donor, target, is_possible),
             "notes": part["notes"],
-            "donor": {**donor, "vin": part["donor_vin"], "image_url": images.image_url_for(db, part["donor_vin"])},
+            "donor": {**donor, "vin": part["donor_vin"],
+                      "image_url": images.image_url_for(db, part["donor_vin"]) if include_images else None},
             "dealership_id": part["owner_id"],
             "dealership_name": part["dealership_name"],
             "external": external,

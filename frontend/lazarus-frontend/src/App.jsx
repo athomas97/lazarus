@@ -97,6 +97,20 @@ function App() {
 
   const onChange = useCallback(() => refresh().catch((e) => setError(e.message)), [refresh])
 
+  function openRecord(targetTab, id) {
+    setTab(targetTab)
+    setBriefingTarget((target) => ({ tab: targetTab, id, revision: (target?.revision ?? 0) + 1 }))
+  }
+
+  async function reviewDraft(id) {
+    try {
+      await refresh()
+      openRecord('approvals', id)
+    } catch (e) {
+      setError(e.message)
+    }
+  }
+
   useEffect(() => {
     if (!briefingTarget) return
     const record = document.getElementById(`${briefingTarget.tab}-${briefingTarget.id}`)
@@ -153,7 +167,14 @@ function App() {
       <div className={health?.fake ? 'layout' : 'layout layout-wide'}>
         <main className="console-workspace">
           {tab === 'approvals' && (
-            <ApprovalsView key={briefingTarget?.revision} actions={actions} inventory={inventory} onChange={onChange} onError={setError} />
+            <ApprovalsView
+              key={briefingTarget?.revision}
+              initialFilter={briefingTarget?.tab === 'approvals' ? actions.find((a) => a.action_id === briefingTarget.id)?.status : undefined}
+              actions={actions}
+              inventory={inventory}
+              onChange={onChange}
+              onError={setError}
+            />
           )}
           {tab === 'leads' && <LeadsView leads={leads} inventory={inventory} onChange={onChange} onError={setError} />}
           {tab === 'dashboard' && <Dashboard stats={stats} />}
@@ -181,11 +202,8 @@ function App() {
         </main>
         {health?.fake && (
           <div className="dashboard-sidebar" key={demoRevision}>
-            <MorningBriefing leads={leads} onNavigate={(targetTab, id) => {
-              setTab(targetTab)
-              setBriefingTarget((target) => ({ tab: targetTab, id, revision: (target?.revision ?? 0) + 1 }))
-            }} />
-            <PartsChat onReview={() => { setTab('approvals'); void onChange() }} />
+            <MorningBriefing leads={leads} onNavigate={openRecord} />
+            <PartsChat onReview={reviewDraft} />
           </div>
         )}
       </div>
