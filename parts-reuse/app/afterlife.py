@@ -6,7 +6,7 @@ Weights and the scrap rate are rough, labeled estimates for a demo, not measured
 
 from __future__ import annotations
 
-from . import catalog, market
+from . import catalog, images, market
 
 # Rough typical weight of each part in kg (passenger cars). Estimates only.
 PART_WEIGHT_KG = {
@@ -38,8 +38,8 @@ def part_fate(conn, part: dict) -> dict:
     """Where one part went. Returns {fate, text, dealership}."""
     used = conn.execute(
         "SELECT r.year, r.make, r.model, r.dealership_id, d.name AS dealer, t.status AS trade_status "
-        "FROM approvals a JOIN part_requests r ON r.id = a.request_id JOIN dealerships d ON d.id = r.dealership_id "
-        "LEFT JOIN trade_requests t ON t.approval_id = a.id "
+        "FROM pr_approvals a JOIN pr_part_requests r ON r.id = a.request_id JOIN pr_dealerships d ON d.id = r.dealership_id "
+        "LEFT JOIN pr_trade_requests t ON t.approval_id = a.id "
         "WHERE a.part_id = ? AND a.status = 'approved' ORDER BY a.id DESC", (part["id"],)).fetchall()
     for u in used:
         if u["trade_status"] in (None, "accepted"):
@@ -48,8 +48,8 @@ def part_fate(conn, part: dict) -> dict:
             return {"fate": "on_hold", "text": f"On hold for a {_car(u)} at {u['dealer']}", "dealership": u["dealer"]}
 
     deal = conn.execute(
-        "SELECT t.kind, t.status, t.part_id, t.offered_part_id, a.name AS asker, o.name AS owner FROM trade_requests t "
-        "JOIN dealerships a ON a.id = t.from_dealership_id JOIN dealerships o ON o.id = t.to_dealership_id "
+        "SELECT t.kind, t.status, t.part_id, t.offered_part_id, a.name AS asker, o.name AS owner FROM pr_trade_requests t "
+        "JOIN pr_dealerships a ON a.id = t.from_dealership_id JOIN pr_dealerships o ON o.id = t.to_dealership_id "
         "WHERE (t.part_id = ? OR t.offered_part_id = ?) AND t.status IN ('accepted', 'pending') "
         "ORDER BY t.status = 'accepted' DESC, t.id DESC", (part["id"], part["id"])).fetchone()
     if deal and deal["status"] == "accepted":
@@ -67,12 +67,12 @@ def part_fate(conn, part: dict) -> dict:
 
 
 def vehicle_afterlife(conn, vehicle_id: int) -> dict | None:
-    veh = conn.execute("SELECT v.*, d.name AS dealership_name FROM vehicles v "
-                       "JOIN dealerships d ON d.id = v.dealership_id WHERE v.id = ?", (vehicle_id,)).fetchone()
+    veh = conn.execute("SELECT v.*, d.name AS dealership_name FROM pr_vehicles v "
+                       "JOIN pr_dealerships d ON d.id = v.dealership_id WHERE v.id = ?", (vehicle_id,)).fetchone()
     if veh is None:
         return None
     parts = []
-    for p in conn.execute("SELECT * FROM parts WHERE vehicle_id = ? ORDER BY id", (vehicle_id,)).fetchall():
+    for p in conn.execute("SELECT * FROM pr_parts WHERE vehicle_id = ? ORDER BY id", (vehicle_id,)).fetchall():
         group = catalog.group_by_id(p["group_id"])
         fate = part_fate(conn, dict(p))
         parts.append({"part_id": p["id"], "name": group["name"], "category": group["category"],
@@ -90,7 +90,10 @@ def vehicle_afterlife(conn, vehicle_id: int) -> dict | None:
     except market.MarketValueUnavailable:
         pass
     return {
-        "vehicle": {k: veh[k] for k in ("id", "vin", "year", "make", "model", "trim", "mileage_km", "dealership_name")},
+        "vehicle": {
+            **{k: veh[k] for k in ("id", "vin", "year", "make", "model", "trim", "mileage_km", "dealership_name")},
+            "image_url": images.image_url_for(conn, veh["vin"]),
+        },
         "parts": parts,
         "totals": {
             "parts_recorded": len(parts),
@@ -111,7 +114,7 @@ def dealership_totals(conn, dealership_id: int | None = None) -> dict:
     For one dealership, kg counts parts from its own trade-ins that found a new life, plus parts
     it reused from partner dealers' trade-ins. Money recovered counts its own trade-ins only.
     """
-    sql = "SELECT id FROM vehicles" + (" WHERE dealership_id = ?" if dealership_id else "")
+    sql = "SELECT id FROM pr_vehicles" + (" WHERE dealership_id = ?" if dealership_id else "")
     kg = money = 0.0
     for v in conn.execute(sql, (dealership_id,) if dealership_id else ()).fetchall():
         t = vehicle_afterlife_light(conn, v["id"])
@@ -119,9 +122,9 @@ def dealership_totals(conn, dealership_id: int | None = None) -> dict:
         money += t[1]
     if dealership_id:
         for r in conn.execute(
-                "SELECT p.group_id FROM approvals a JOIN part_requests r ON r.id = a.request_id "
-                "JOIN parts p ON p.id = a.part_id JOIN vehicles v ON v.id = p.vehicle_id "
-                "LEFT JOIN trade_requests t ON t.approval_id = a.id "
+                "SELECT p.group_id FROM pr_approvals a JOIN pr_part_requests r ON r.id = a.request_id "
+                "JOIN pr_parts p ON p.id = a.part_id JOIN pr_vehicles v ON v.id = p.vehicle_id "
+                "LEFT JOIN pr_trade_requests t ON t.approval_id = a.id "
                 "WHERE a.status = 'approved' AND r.dealership_id = ? AND v.dealership_id != ? "
                 "AND (t.id IS NULL OR t.status = 'accepted')", (dealership_id, dealership_id)).fetchall():
             kg += weight(catalog.group_by_id(r["group_id"])["category"])
@@ -131,7 +134,7 @@ def dealership_totals(conn, dealership_id: int | None = None) -> dict:
 def vehicle_afterlife_light(conn, vehicle_id: int) -> tuple[float, float]:
     """(kg diverted, money recovered) for one car, without the market value lookup."""
     kg = money = 0.0
-    for p in conn.execute("SELECT * FROM parts WHERE vehicle_id = ?", (vehicle_id,)).fetchall():
+    for p in conn.execute("SELECT * FROM pr_parts WHERE vehicle_id = ?", (vehicle_id,)).fetchall():
         if part_fate(conn, dict(p))["fate"] in _GONE:
             kg += weight(catalog.group_by_id(p["group_id"])["category"])
             money += p["price"]

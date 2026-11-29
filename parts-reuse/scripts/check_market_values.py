@@ -27,16 +27,17 @@ from app import config, market  # noqa: E402
 def main() -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    if not Path(config.DB_PATH).exists():
-        print(f"No database at {config.DB_PATH}. Start the app once first.")
+    db_path = config.database_path()
+    if not Path(db_path).exists():
+        print(f"No database at {db_path}. Start the app once first.")
         return
-    conn = sqlite3.connect(config.DB_PATH)
+    conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     print(f"Settings: country={config.MARKET_VALUES_COUNTRY} type={config.MARKET_VALUES_TYPE} "
           f"mileage unit sent={config.MARKET_VALUES_MILEAGE_UNIT} period={config.MARKET_VALUES_PERIOD} days")
     print(f"Live calls used: {market.calls_used(conn)} of {config.MARKET_VALUES_BUDGET}\n")
     try:
-        rows = conn.execute("SELECT cache_key, payload, fetched_at FROM market_cache ORDER BY fetched_at").fetchall()
+        rows = conn.execute("SELECT cache_key, payload, fetched_at FROM pr_market_cache ORDER BY fetched_at").fetchall()
     except sqlite3.OperationalError:
         rows = []
     if not rows:

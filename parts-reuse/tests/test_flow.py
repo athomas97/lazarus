@@ -187,6 +187,7 @@ def test_market_value_calls_vinaudit_once_then_caches(client, monkeypatch):
                           "prices": {"average": 41000, "below": 37000, "above": 45000}})
 
     monkeypatch.setattr(market.httpx, "get", fake_get)
+    before = client.get("/api/health").json()["market_values"]["calls_used"]
     x5 = next(v for v in client.get("/api/vehicles").json() if v["model"] == "X5")
     first = client.get(f"/api/vehicles/{x5['id']}/value").json()
     second = client.get(f"/api/vehicles/{x5['id']}/value").json()
@@ -198,7 +199,7 @@ def test_market_value_calls_vinaudit_once_then_caches(client, monkeypatch):
     assert params["mileage"] == 70000  # 110,000 km sent as miles, rounded
     assert first["market"]["average"] == 41000 and not first["market"]["cached"]
     assert second["market"]["cached"]
-    assert client.get("/api/health").json()["market_values"]["calls_used"] == 1
+    assert client.get("/api/health").json()["market_values"]["calls_used"] == before + 1
 
 
 def test_market_value_no_data_is_cached(client, monkeypatch):
@@ -268,7 +269,8 @@ def test_vehicle_image_cached_and_budgeted(client, monkeypatch):
         return _FakeResp({"success": True, "images": [{"content_type": "image/png", "data": base64.b64encode(png).decode()}]})
 
     monkeypatch.setattr(images.httpx, "get", fake_get)
-    vin = client.get("/api/vehicles").json()[0]["vin"]
+    # Pick a vehicle whose image is not already cached in data/snapshot.json
+    vin = next(v for v in client.get("/api/vehicles").json() if v["model"] == "X5")["vin"]
     for _ in range(2):
         r = client.get(f"/api/images/{vin}")
         assert r.status_code == 200 and r.content == png and r.headers["content-type"] == "image/png"
@@ -282,6 +284,7 @@ def test_vehicle_image_errors_fall_back(client, monkeypatch):
     assert client.get("/api/images/1HGCM82633A004352").status_code == 404  # not configured
     monkeypatch.setattr(config, "VEHICLE_IMAGES_API_KEY", "test-key")
     monkeypatch.setattr(config, "ONLINE", True)
+    used_before = client.get("/api/health").json()["vehicle_images"]["calls_used"]
     calls = []
     monkeypatch.setattr(images.httpx, "get", lambda *a, **k: calls.append(1) or _FakeResp({"success": False, "error": "rate_limit_exceeded"}))
     assert client.get("/api/images/1HGCM82633A004352").status_code == 404
@@ -291,7 +294,7 @@ def test_vehicle_image_errors_fall_back(client, monkeypatch):
     client.get("/api/images/1HGCM82633A004352")
     client.get("/api/images/1HGCM82633A004352")
     assert len(calls) == 3  # permanent "no image" answers are cached
-    monkeypatch.setattr(config, "VEHICLE_IMAGES_BUDGET", 3)
+    monkeypatch.setattr(config, "VEHICLE_IMAGES_BUDGET", used_before + 3)
     assert client.get("/api/images/2HGFC1F79HH512044").status_code == 404
     assert len(calls) == 3  # budget reached, no more calls
 
@@ -514,6 +517,29 @@ def test_network_failure_pauses_external_calls(client, monkeypatch):
     assert r.status_code == 201  # VIN decode falls back to cache or offline decode
 
 
+def test_vehicle_image_timeout_does_not_trip_offline_breaker(client, monkeypatch):
+    """A slow ReadTimeout on Vehicle Images uses the 20s timeout and leaves net.online() True."""
+    import logging
+    import httpx
+
+    from app import config, images, net
+
+    assert logging.getLogger("httpx").level == logging.WARNING
+    monkeypatch.setattr(config, "ONLINE", True)
+    monkeypatch.setattr(config, "VEHICLE_IMAGES_API_KEY", "k")
+    seen_timeout = []
+
+    def slow(*a, **k):
+        seen_timeout.append(k.get("timeout"))
+        raise httpx.ReadTimeout("timed out")
+
+    monkeypatch.setattr(images.httpx, "get", slow)
+    assert client.get("/api/images/WDC0G4JB7HF012345").status_code == 404
+    assert seen_timeout == [config.VEHICLE_IMAGES_TIMEOUT]
+    assert config.VEHICLE_IMAGES_TIMEOUT >= 20
+    assert net.online() and client.get("/api/health").json()["online"] is True
+
+
 def test_dashboard_ask_plain_question(client):
     r = client.get("/api/dashboard/ask", params={"q": "do we have an alternator for a 2020 Honda CR-V?"}).json()
     assert r["query"]["car"] == "2020 Honda CR-V" and r["answer"].startswith("Yes") and r["matches"]
@@ -531,3 +557,91 @@ def test_seeded_civic_has_an_afterlife(client):
     fates = {p["name"]: p["fate"] for p in r["parts"]}
     assert "reused" in fates.values() and "sold" in fates.values()
     assert r["totals"]["kg_diverted"] > 0 and r["totals"]["money_recovered"] > 0
+
+
+def test_database_url_resolves_relative_to_repo_root(monkeypatch, tmp_path):
+    from pathlib import Path
+    from app import config
+
+    monkeypatch.chdir(tmp_path)  # unrelated working directory
+    resolved = Path(config.database_path("sqlite:///backend/lazarus.db"))
+    assert resolved == (config.REPO_ROOT / "backend" / "lazarus.db").resolve()
+
+
+def test_shared_db_coexistence_and_no_reseed_when_non_empty(tmp_path):
+    import sqlite3
+    from app import db as store
+
+    shared_db = tmp_path / "lazarus.db"
+    # Simulate teammates' tables already present in backend/lazarus.db
+    raw = sqlite3.connect(shared_db)
+    raw.execute("CREATE TABLE vehicles (id INTEGER PRIMARY KEY, vin TEXT UNIQUE)")
+    raw.execute("CREATE TABLE parts (id INTEGER PRIMARY KEY, name TEXT)")
+    raw.execute("INSERT INTO vehicles (vin) VALUES ('TEAMMATE000000001')")
+    raw.execute("INSERT INTO parts (name) VALUES ('Teammate part')")
+    raw.commit()
+    raw.close()
+
+    # First startup: creates pr_* tables and imports snapshot.json
+    conn = store.connect(str(shared_db))
+    store.init(conn)
+    assert conn.execute("SELECT COUNT(*) FROM pr_vehicles").fetchone()[0] == 12
+    assert conn.execute("SELECT COUNT(*) FROM pr_market_cache").fetchone()[0] == 1
+    # Mutate a row and run init() again: must NOT drop, truncate, or reseed
+    conn.execute("UPDATE pr_dealerships SET name = 'Custom Dealer' WHERE id = 1")
+    conn.commit()
+    store.init(conn)
+    assert conn.execute("SELECT name FROM pr_dealerships WHERE id = 1").fetchone()[0] == "Custom Dealer"
+    # Teammates' tables remain completely untouched
+    assert conn.execute("SELECT vin FROM vehicles").fetchone()[0] == "TEAMMATE000000001"
+    assert conn.execute("SELECT name FROM parts").fetchone()[0] == "Teammate part"
+    conn.close()
+
+
+def test_demo_reset_uses_copy_without_modifying_primary_db_or_snapshot(client):
+    import sqlite3
+    from app import config, db as store
+
+    primary_path = config.database_path()
+    snapshot_before = config.SNAPSHOT_PATH.read_bytes()
+
+    scen = client.get("/api/demo/scenario").json()
+    glc = scen[0]
+    assert client.post("/api/vehicles", json={"vin": glc["vin"], "mileage_km": 120000}).status_code == 201
+
+    assert client.post("/api/demo/reset").status_code == 200
+    assert store.active_db_path() != primary_path
+    # Demo copy has a fresh snapshot (GLC is not in the copy)
+    assert all(v["vin"] != glc["vin"] for v in client.get("/api/vehicles").json())
+    # Primary DB still has the GLC row (never dropped or truncated)
+    primary = sqlite3.connect(primary_path)
+    assert primary.execute("SELECT 1 FROM pr_vehicles WHERE vin = ?", (glc["vin"],)).fetchone() is not None
+    primary.close()
+    # Snapshot file is untouched
+    assert config.SNAPSHOT_PATH.read_bytes() == snapshot_before
+
+
+def test_match_and_afterlife_include_cached_image_without_api_calls(client):
+    """Cached VinAudit photos in pr_vehicle_images surface in match and afterlife responses offline with 0 API calls."""
+    before = client.get("/api/health").json()["vehicle_images"]
+    assert before["cached"] >= 1
+
+    mazda = next(v for v in client.get("/api/vehicles").json() if v["model"] == "Mazda3")
+    expected_url = f"/api/images/{mazda['vin']}"
+
+    # Afterlife response includes the cached car photo URL and the endpoint serves the cached image bytes
+    life = client.get(f"/api/vehicles/{mazda['id']}/afterlife").json()
+    assert life["vehicle"]["image_url"] == expected_url
+    img_resp = client.get(expected_url)
+    assert img_resp.status_code == 200 and img_resp.headers["content-type"].startswith("image/") and len(img_resp.content) > 100
+
+    # Match response includes donor image_url for cached donor and target image_url field (None when uncached -> SVG fallback)
+    res = search(client, category="alternator", year=2018, make="Mazda", model="Mazda3", engine="2.5L 4-cyl")
+    assert not res["no_match"]
+    assert "image_url" in res["target"] and res["target"]["image_url"] is None
+    m = next(x for x in res["matches"] if x["donor"]["vin"] == mazda["vin"])
+    assert m["donor"]["image_url"] == expected_url
+
+    # Zero live VinAudit queries spent
+    after = client.get("/api/health").json()["vehicle_images"]
+    assert after["calls_used"] == before["calls_used"]

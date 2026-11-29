@@ -29,13 +29,13 @@ class MarketValueUnavailable(RuntimeError):
 
 
 def calls_used(db) -> int:
-    row = db.execute("SELECT calls FROM api_usage WHERE service = ?", (SERVICE,)).fetchone()
+    row = db.execute("SELECT calls FROM pr_api_usage WHERE service = ?", (SERVICE,)).fetchone()
     return row["calls"] if row else 0
 
 
 def _count_call(db) -> None:
     db.execute(
-        "INSERT INTO api_usage (service, calls) VALUES (?, 1) "
+        "INSERT INTO pr_api_usage (service, calls) VALUES (?, 1) "
         "ON CONFLICT(service) DO UPDATE SET calls = calls + 1", (SERVICE,))
     db.commit()
 
@@ -70,7 +70,7 @@ def summarize(data: dict) -> dict:
 def get_market_value(db, vin: str, mileage_km: int | None = None) -> dict:
     mileage = _mileage(mileage_km)
     key = f"{vin}:{mileage or ''}:{config.MARKET_VALUES_TYPE}:{config.MARKET_VALUES_COUNTRY}"
-    row = db.execute("SELECT payload, fetched_at FROM market_cache WHERE cache_key = ?", (key,)).fetchone()
+    row = db.execute("SELECT payload, fetched_at FROM pr_market_cache WHERE cache_key = ?", (key,)).fetchone()
     if row:
         return {"cached": True, "fetched_at": row["fetched_at"], **summarize(json.loads(row["payload"]))}
 
@@ -105,6 +105,6 @@ def get_market_value(db, vin: str, mileage_km: int | None = None) -> dict:
         raise MarketValueUnavailable("Market Values API returned an unexpected response.")
 
     # Cache "no data" answers too, so the same VIN never spends a second trial query.
-    db.execute("INSERT OR REPLACE INTO market_cache VALUES (?, ?, ?)", (key, json.dumps(data), now()))
+    db.execute("INSERT OR REPLACE INTO pr_market_cache VALUES (?, ?, ?)", (key, json.dumps(data), now()))
     db.commit()
     return {"cached": False, "fetched_at": now(), **summarize(data)}

@@ -18,15 +18,19 @@ from . import (afterlife, catalog, clippy, config, dashboard, db as store, image
                part_images, part_prices, vin as vinlib)
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 STATIC = Path(__file__).resolve().parent.parent / "static"
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    store.clear_demo_copy()
     conn = store.connect()
     store.init(conn)
     conn.close()
     yield
+    store.clear_demo_copy()
 
 
 app = FastAPI(title="Lazarus Parts Reuse", version="0.1.0", lifespan=lifespan)
@@ -142,6 +146,7 @@ def health(conn=Depends(get_db)):
         },
         "vehicle_images": {
             "configured": images.configured(),
+            "cached": images.cached_count(conn),
             "calls_used": images.calls_used(conn),
             "budget": config.VEHICLE_IMAGES_BUDGET,
         },
@@ -155,12 +160,12 @@ def health(conn=Depends(get_db)):
 
 @app.get("/api/dealerships")
 def dealerships(conn=Depends(get_db)):
-    return [dict(r) for r in conn.execute("SELECT * FROM dealerships ORDER BY id")]
+    return [dict(r) for r in conn.execute("SELECT * FROM pr_dealerships ORDER BY id")]
 
 
 @app.get("/api/suppliers")
 def suppliers(conn=Depends(get_db)):
-    return [dict(r) for r in conn.execute("SELECT * FROM suppliers ORDER BY id")]
+    return [dict(r) for r in conn.execute("SELECT * FROM pr_suppliers ORDER BY id")]
 
 
 @app.get("/api/catalog")
@@ -227,16 +232,16 @@ def register_vehicle(body: VehicleIn, conn=Depends(get_db)):
     missing = [k for k in ("year", "make", "model") if not data[k]]
     if missing:
         raise HTTPException(422, f"Could not decode {', '.join(missing)} from the VIN. Please enter them.")
-    _one(conn, "SELECT id FROM dealerships WHERE id = ?", (body.dealership_id,), "Dealership")
-    if conn.execute("SELECT 1 FROM vehicles WHERE vin = ?", (decoded["vin"],)).fetchone():
+    _one(conn, "SELECT id FROM pr_dealerships WHERE id = ?", (body.dealership_id,), "Dealership")
+    if conn.execute("SELECT 1 FROM pr_vehicles WHERE vin = ?", (decoded["vin"],)).fetchone():
         raise HTTPException(409, "This VIN is already registered")
     cur = conn.execute(
-        "INSERT INTO vehicles (vin, year, make, model, trim, engine, mileage_km, dealership_id, decode_source, created_at)"
+        "INSERT INTO pr_vehicles (vin, year, make, model, trim, engine, mileage_km, dealership_id, decode_source, created_at)"
         " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (decoded["vin"], data["year"], data["make"], data["model"], data["trim"], data["engine"],
          body.mileage_km, body.dealership_id, decoded["source"], store.now()))
     conn.commit()
-    return {**_one(conn, "SELECT * FROM vehicles WHERE id = ?", (cur.lastrowid,), "Vehicle"),
+    return {**_one(conn, "SELECT * FROM pr_vehicles WHERE id = ?", (cur.lastrowid,), "Vehicle"),
             "check_digit_ok": decoded["check_digit_ok"],
             "salvageable_groups": catalog.salvageable(data["make"], data["model"], data["year"])}
 
@@ -244,8 +249,8 @@ def register_vehicle(body: VehicleIn, conn=Depends(get_db)):
 @app.get("/api/vehicles")
 def list_vehicles(dealership_id: int | None = None, conn=Depends(get_db)):
     sql = ("SELECT v.*, d.name AS dealership_name, "
-           "(SELECT COUNT(*) FROM parts p WHERE p.vehicle_id = v.id AND p.status = 'available') AS parts_available "
-           "FROM vehicles v JOIN dealerships d ON d.id = v.dealership_id")
+           "(SELECT COUNT(*) FROM pr_parts p WHERE p.vehicle_id = v.id AND p.status = 'available') AS parts_available "
+           "FROM pr_vehicles v JOIN pr_dealerships d ON d.id = v.dealership_id")
     params: tuple = ()
     if dealership_id:
         sql += " WHERE v.dealership_id = ?"
@@ -255,7 +260,7 @@ def list_vehicles(dealership_id: int | None = None, conn=Depends(get_db)):
 
 @app.post("/api/vehicles/{vehicle_id}/parts", status_code=201)
 def add_part(vehicle_id: int, body: PartIn, conn=Depends(get_db)):
-    veh = _one(conn, "SELECT * FROM vehicles WHERE id = ?", (vehicle_id,), "Vehicle")
+    veh = _one(conn, "SELECT * FROM pr_vehicles WHERE id = ?", (vehicle_id,), "Vehicle")
     try:
         group = catalog.group_by_id(body.group_id, veh["make"])
     except KeyError as exc:
@@ -268,7 +273,7 @@ def add_part(vehicle_id: int, body: PartIn, conn=Depends(get_db)):
                                  f"{veh['year']} {veh['make']} {veh['model']}")
     price = body.price or store.default_price(group["new_price"], body.condition)
     cur = conn.execute(
-        "INSERT INTO parts (vehicle_id, dealership_id, group_id, condition, price, shared, notes, created_at)"
+        "INSERT INTO pr_parts (vehicle_id, dealership_id, group_id, condition, price, shared, notes, created_at)"
         " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         (vehicle_id, veh["dealership_id"], group["id"], body.condition, price, int(body.shared), body.notes, store.now()))
     conn.commit()
@@ -278,7 +283,7 @@ def add_part(vehicle_id: int, body: PartIn, conn=Depends(get_db)):
 def _part_view(conn, part_id: int) -> dict:
     p = _one(conn,
              "SELECT p.*, v.vin, v.year, v.make, v.model, v.mileage_km, d.name AS dealership_name "
-             "FROM parts p JOIN vehicles v ON v.id = p.vehicle_id JOIN dealerships d ON d.id = p.dealership_id "
+             "FROM pr_parts p JOIN pr_vehicles v ON v.id = p.vehicle_id JOIN pr_dealerships d ON d.id = p.dealership_id "
              "WHERE p.id = ?", (part_id,), "Part")
     g = catalog.group_by_id(p["group_id"], p["make"])
     return {**p, "shared": bool(p["shared"]), "part_name": g["name"], "category": g["category"], "new_price": g["new_price"]}
@@ -286,7 +291,7 @@ def _part_view(conn, part_id: int) -> dict:
 
 @app.get("/api/parts")
 def list_parts(dealership_id: int | None = None, status: str | None = None, conn=Depends(get_db)):
-    sql = "SELECT p.id FROM parts p JOIN vehicles v ON v.id = p.vehicle_id WHERE 1=1"
+    sql = "SELECT p.id FROM pr_parts p JOIN pr_vehicles v ON v.id = p.vehicle_id WHERE 1=1"
     params: list = []
     if dealership_id:
         sql += " AND p.dealership_id = ?"
@@ -302,9 +307,9 @@ def update_part(part_id: int, body: PartUpdate, conn=Depends(get_db)):
     """Share a part with the dealer network (or stop sharing), or change its price."""
     _part_view(conn, part_id)
     if body.shared is not None:
-        conn.execute("UPDATE parts SET shared = ? WHERE id = ?", (int(body.shared), part_id))
+        conn.execute("UPDATE pr_parts SET shared = ? WHERE id = ?", (int(body.shared), part_id))
     if body.price is not None:
-        conn.execute("UPDATE parts SET price = ? WHERE id = ?", (body.price, part_id))
+        conn.execute("UPDATE pr_parts SET price = ? WHERE id = ?", (body.price, part_id))
     conn.commit()
     return _part_view(conn, part_id)
 
@@ -335,18 +340,19 @@ def search_parts(body: SearchIn, conn=Depends(get_db)):
         raise HTTPException(422, f"Unknown category. Use one of: {', '.join(catalog.categories())}")
     target = _resolve_target(conn, body)
     cur = conn.execute(
-        "INSERT INTO part_requests (dealership_id, vin, year, make, model, trim, engine, category, created_at)"
+        "INSERT INTO pr_part_requests (dealership_id, vin, year, make, model, trim, engine, category, created_at)"
         " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (body.dealership_id, target["vin"], target["year"], target["make"], target["model"],
          target["trim"], target["engine"], body.category, store.now()))
     conn.commit()
     matches = matching.find_matches(conn, target, body.category, body.dealership_id, body.include_network)
-    return {"request_id": cur.lastrowid, "target": target, "category": body.category,
+    target_view = {**target, "image_url": images.image_url_for(conn, target.get("vin"))}
+    return {"request_id": cur.lastrowid, "target": target_view, "category": body.category,
             "matches": matches, "no_match": not matches}
 
 
 def _request(conn, request_id: int) -> dict:
-    return _one(conn, "SELECT * FROM part_requests WHERE id = ?", (request_id,), "Request")
+    return _one(conn, "SELECT * FROM pr_part_requests WHERE id = ?", (request_id,), "Request")
 
 
 @app.post("/api/requests/{request_id}/select", status_code=201)
@@ -363,7 +369,7 @@ def select_match(request_id: int, body: SelectIn, conn=Depends(get_db)):
     confidence = round(max(0.05, min(0.99, match["confidence"] + review["adjustment"])), 2)
     checklist = match["checklist"] + review["extra_checks"]
     cur = conn.execute(
-        "INSERT INTO approvals (request_id, part_id, confidence, savings, checklist, clippy_note, created_at)"
+        "INSERT INTO pr_approvals (request_id, part_id, confidence, savings, checklist, clippy_note, created_at)"
         " VALUES (?, ?, ?, ?, ?, ?, ?)",
         (request_id, body.part_id, confidence, match["savings"], json.dumps(checklist), review["note"], store.now()))
     conn.commit()
@@ -371,7 +377,7 @@ def select_match(request_id: int, body: SelectIn, conn=Depends(get_db)):
 
 
 def _approval_view(conn, approval_id: int) -> dict:
-    a = _one(conn, "SELECT * FROM approvals WHERE id = ?", (approval_id,), "Approval")
+    a = _one(conn, "SELECT * FROM pr_approvals WHERE id = ?", (approval_id,), "Approval")
     a["checklist"] = json.loads(a["checklist"])
     a["part"] = _part_view(conn, a["part_id"])
     return a
@@ -379,7 +385,7 @@ def _approval_view(conn, approval_id: int) -> dict:
 
 @app.get("/api/approvals")
 def list_approvals(status: str | None = None, conn=Depends(get_db)):
-    sql, params = "SELECT id FROM approvals", ()
+    sql, params = "SELECT id FROM pr_approvals", ()
     if status:
         sql, params = sql + " WHERE status = ?", (status,)
     return [_approval_view(conn, r["id"]) for r in conn.execute(sql + " ORDER BY id DESC", params)]
@@ -401,18 +407,18 @@ def decide_approval(approval_id: int, body: DecisionIn, conn=Depends(get_db)):
         part = a["part"]
         if part["status"] != "available":
             raise HTTPException(409, "Part was taken by another job")
-        conn.execute("UPDATE parts SET status = 'reserved' WHERE id = ?", (part["id"],))
+        conn.execute("UPDATE pr_parts SET status = 'reserved' WHERE id = ?", (part["id"],))
         if part["dealership_id"] != req["dealership_id"]:
             # Part belongs to another dealership: send them a purchase request.
             cur = conn.execute(
-                "INSERT INTO trade_requests (part_id, from_dealership_id, to_dealership_id, kind, offer_price, message,"
+                "INSERT INTO pr_trade_requests (part_id, from_dealership_id, to_dealership_id, kind, offer_price, message,"
                 " approval_id, created_at) VALUES (?, ?, ?, 'purchase', ?, ?, ?, ?)",
                 (part["id"], req["dealership_id"], part["dealership_id"], part["price"],
                  f"Needed for a {req['year']} {req['make']} {req['model']} repair", approval_id, store.now()))
             trade_id = cur.lastrowid
-        conn.execute("UPDATE part_requests SET status = 'matched' WHERE id = ?", (req["id"],))
+        conn.execute("UPDATE pr_part_requests SET status = 'matched' WHERE id = ?", (req["id"],))
 
-    conn.execute("UPDATE approvals SET status = ?, employee = ?, decided_at = ? WHERE id = ?",
+    conn.execute("UPDATE pr_approvals SET status = ?, employee = ?, decided_at = ? WHERE id = ?",
                  ("approved" if body.decision == "approve" else "rejected", body.employee, store.now(), approval_id))
     conn.commit()
     return {**_approval_view(conn, approval_id), "trade_request_id": trade_id}
@@ -423,8 +429,8 @@ def decide_approval(approval_id: int, body: DecisionIn, conn=Depends(get_db)):
 @app.post("/api/requests/{request_id}/supplier-order", status_code=201)
 def draft_order(request_id: int, body: OrderDraftIn, conn=Depends(get_db)):
     req = _request(conn, request_id)
-    supplier = _one(conn, "SELECT * FROM suppliers WHERE id = ?", (body.supplier_id,), "Supplier")
-    dealer = _one(conn, "SELECT * FROM dealerships WHERE id = ?", (req["dealership_id"],), "Dealership")
+    supplier = _one(conn, "SELECT * FROM pr_suppliers WHERE id = ?", (body.supplier_id,), "Supplier")
+    dealer = _one(conn, "SELECT * FROM pr_dealerships WHERE id = ?", (req["dealership_id"],), "Dealership")
     part = body.part_description or req["category"].replace("_", " ")
     vehicle = " ".join(str(x) for x in (req["year"], req["make"], req["model"], req["trim"]) if x)
     offer = offers.find_offer(conn, req, supplier["id"])
@@ -438,13 +444,13 @@ def draft_order(request_id: int, body: OrderDraftIn, conn=Depends(get_db)):
     if body.campaign_id is not None and offers.record_click(conn, body.campaign_id, req, supplier["id"]) > 0:
         campaign_id = body.campaign_id
     cur = conn.execute(
-        "INSERT INTO supplier_orders (request_id, supplier_id, language, subject, body, body_english, drafted_by,"
+        "INSERT INTO pr_supplier_orders (request_id, supplier_id, language, subject, body, body_english, drafted_by,"
         " quoted_price, delivery_days, campaign_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (request_id, supplier["id"], supplier["language"], draft["subject"], draft["body"],
          f"{draft['subject_english']}\n\n{draft['body_english']}", draft["drafted_by"],
          offer["price"] if offer else None, offer["delivery_days"] if offer else None, campaign_id, store.now()))
     conn.commit()
-    return {**_one(conn, "SELECT * FROM supplier_orders WHERE id = ?", (cur.lastrowid,), "Order"),
+    return {**_one(conn, "SELECT * FROM pr_supplier_orders WHERE id = ?", (cur.lastrowid,), "Order"),
             "supplier": supplier}
 
 
@@ -467,30 +473,33 @@ def demo_scenario():
 
 
 @app.post("/api/demo/reset")
-def demo_reset(conn=Depends(get_db)):
-    """Wipe all data and reload the demo seed."""
-    store.reset(conn)
+def demo_reset():
+    """Start a fresh demo session on an isolated copy of data/snapshot.json.
+
+    Never drops, truncates, or mutates the shared database or data/snapshot.json.
+    """
+    store.reset_demo_copy()
     return {"ok": True}
 
 
 @app.get("/api/supplier-orders")
 def list_orders(dealership_id: int = config.HOME_DEALERSHIP_ID, conn=Depends(get_db)):
     return [dict(r) for r in conn.execute(
-        "SELECT o.*, s.name AS supplier_name, s.email AS supplier_email FROM supplier_orders o "
-        "JOIN suppliers s ON s.id = o.supplier_id JOIN part_requests r ON r.id = o.request_id "
+        "SELECT o.*, s.name AS supplier_name, s.email AS supplier_email FROM pr_supplier_orders o "
+        "JOIN pr_suppliers s ON s.id = o.supplier_id JOIN pr_part_requests r ON r.id = o.request_id "
         "WHERE r.dealership_id = ? ORDER BY o.id DESC", (dealership_id,))]
 
 
 @app.post("/api/supplier-orders/{order_id}/approve")
 def approve_order(order_id: int, body: OrderApproveIn, conn=Depends(get_db)):
     """Marks the draft approved for sending. Sending email is left to the employee's mail client."""
-    order = _one(conn, "SELECT * FROM supplier_orders WHERE id = ?", (order_id,), "Order")
+    order = _one(conn, "SELECT * FROM pr_supplier_orders WHERE id = ?", (order_id,), "Order")
     if order["status"] != "draft":
         raise HTTPException(409, "Already approved")
-    conn.execute("UPDATE supplier_orders SET status = 'approved', employee = ? WHERE id = ?", (body.employee, order_id))
-    conn.execute("UPDATE part_requests SET status = 'ordered' WHERE id = ?", (order["request_id"],))
+    conn.execute("UPDATE pr_supplier_orders SET status = 'approved', employee = ? WHERE id = ?", (body.employee, order_id))
+    conn.execute("UPDATE pr_part_requests SET status = 'ordered' WHERE id = ?", (order["request_id"],))
     conn.commit()
-    return _one(conn, "SELECT * FROM supplier_orders WHERE id = ?", (order_id,), "Order")
+    return _one(conn, "SELECT * FROM pr_supplier_orders WHERE id = ?", (order_id,), "Order")
 
 
 # ------------------------------------------------------------------ dealership network
@@ -499,7 +508,7 @@ def approve_order(order_id: int, body: OrderApproveIn, conn=Depends(get_db)):
 def marketplace(dealership_id: int = config.HOME_DEALERSHIP_ID, category: str | None = None, conn=Depends(get_db)):
     """Shared, available parts at *other* dealerships."""
     rows = conn.execute(
-        "SELECT p.id FROM parts p JOIN vehicles v ON v.id = p.vehicle_id "
+        "SELECT p.id FROM pr_parts p JOIN pr_vehicles v ON v.id = p.vehicle_id "
         "WHERE p.shared = 1 AND p.status = 'available' AND p.dealership_id != ? ORDER BY p.id",
         (dealership_id,)).fetchall()
     parts = [_part_view(conn, r["id"]) for r in rows]
@@ -510,7 +519,7 @@ def marketplace(dealership_id: int = config.HOME_DEALERSHIP_ID, category: str | 
 def create_trade(body: TradeIn, conn=Depends(get_db)):
     """Ask another dealership for one of its shared parts, paying for it or swapping one of ours."""
     part = _part_view(conn, body.part_id)
-    _one(conn, "SELECT id FROM dealerships WHERE id = ?", (body.from_dealership_id,), "Dealership")
+    _one(conn, "SELECT id FROM pr_dealerships WHERE id = ?", (body.from_dealership_id,), "Dealership")
     if part["dealership_id"] == body.from_dealership_id:
         raise HTTPException(422, "That part is already at your dealership")
     if not part["shared"] or part["status"] != "available":
@@ -524,7 +533,7 @@ def create_trade(body: TradeIn, conn=Depends(get_db)):
     elif body.offered_part_id is not None:
         raise HTTPException(422, "Only trades include an offered part")
     cur = conn.execute(
-        "INSERT INTO trade_requests (part_id, from_dealership_id, to_dealership_id, kind, offered_part_id, offer_price,"
+        "INSERT INTO pr_trade_requests (part_id, from_dealership_id, to_dealership_id, kind, offered_part_id, offer_price,"
         " message, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         (body.part_id, body.from_dealership_id, part["dealership_id"], body.kind, body.offered_part_id,
          body.offer_price if body.kind == "purchase" else None, body.message, store.now()))
@@ -533,8 +542,8 @@ def create_trade(body: TradeIn, conn=Depends(get_db)):
 
 
 def _trade_view(conn, trade_id: int) -> dict:
-    t = _one(conn, "SELECT t.*, d.name AS from_dealership_name FROM trade_requests t "
-                   "JOIN dealerships d ON d.id = t.from_dealership_id WHERE t.id = ?", (trade_id,), "Trade request")
+    t = _one(conn, "SELECT t.*, d.name AS from_dealership_name FROM pr_trade_requests t "
+                   "JOIN pr_dealerships d ON d.id = t.from_dealership_id WHERE t.id = ?", (trade_id,), "Trade request")
     t["part"] = _part_view(conn, t["part_id"])
     t["offered_part"] = _part_view(conn, t["offered_part_id"]) if t["offered_part_id"] else None
     return t
@@ -543,7 +552,7 @@ def _trade_view(conn, trade_id: int) -> dict:
 @app.get("/api/trade-requests")
 def list_trades(dealership_id: int = config.HOME_DEALERSHIP_ID, conn=Depends(get_db)):
     """Incoming (someone wants our part) and outgoing (we asked) requests."""
-    rows = conn.execute("SELECT id, to_dealership_id FROM trade_requests "
+    rows = conn.execute("SELECT id, to_dealership_id FROM pr_trade_requests "
                         "WHERE from_dealership_id = ? OR to_dealership_id = ? ORDER BY id DESC",
                         (dealership_id, dealership_id)).fetchall()
     trades = [(_trade_view(conn, r["id"]), r["to_dealership_id"]) for r in rows]
@@ -566,14 +575,14 @@ def respond_trade(trade_id: int, body: TradeDecisionIn, conn=Depends(get_db)):
             raise HTTPException(409, "The part offered in exchange is no longer available")
         # A part the requesting employee already approved for a repair stays reserved for that job.
         status = "reserved" if t["approval_id"] else "available"
-        conn.execute("UPDATE parts SET dealership_id = ?, status = ?, shared = 0 WHERE id = ?",
+        conn.execute("UPDATE pr_parts SET dealership_id = ?, status = ?, shared = 0 WHERE id = ?",
                      (t["from_dealership_id"], status, t["part_id"]))
         if t["kind"] == "trade":
-            conn.execute("UPDATE parts SET dealership_id = ?, shared = 0 WHERE id = ?", (seller, offered["id"]))
+            conn.execute("UPDATE pr_parts SET dealership_id = ?, shared = 0 WHERE id = ?", (seller, offered["id"]))
     elif t["approval_id"]:
         # Release the hold placed when the requesting employee approved the match.
-        conn.execute("UPDATE parts SET status = 'available' WHERE id = ?", (t["part_id"],))
-    conn.execute("UPDATE trade_requests SET status = ?, decided_at = ? WHERE id = ?",
+        conn.execute("UPDATE pr_parts SET status = 'available' WHERE id = ?", (t["part_id"],))
+    conn.execute("UPDATE pr_trade_requests SET status = ?, decided_at = ? WHERE id = ?",
                  ("accepted" if body.decision == "accept" else "declined", store.now(), trade_id))
     conn.commit()
     return _trade_view(conn, trade_id)
@@ -584,8 +593,8 @@ def respond_trade(trade_id: int, body: TradeDecisionIn, conn=Depends(get_db)):
 @app.get("/api/vehicles/{vehicle_id}/value")
 def vehicle_value(vehicle_id: int, conn=Depends(get_db)):
     """Whole-car market value (VinAudit, cached) next to the value of its recorded parts."""
-    veh = _one(conn, "SELECT * FROM vehicles WHERE id = ?", (vehicle_id,), "Vehicle")
-    parts_total = conn.execute("SELECT COALESCE(SUM(price), 0) AS s FROM parts WHERE vehicle_id = ?",
+    veh = _one(conn, "SELECT * FROM pr_vehicles WHERE id = ?", (vehicle_id,), "Vehicle")
+    parts_total = conn.execute("SELECT COALESCE(SUM(price), 0) AS s FROM pr_parts WHERE vehicle_id = ?",
                                (vehicle_id,)).fetchone()["s"]
     result = {"vehicle_id": vehicle_id, "parts_value": parts_total, "market": None, "market_error": None}
     try:
@@ -608,13 +617,13 @@ def vehicle_afterlife(vehicle_id: int, conn=Depends(get_db)):
 def summary(dealership_id: int = config.HOME_DEALERSHIP_ID, conn=Depends(get_db)):
     """Numbers for the manager dashboard."""
     approved = conn.execute(
-        "SELECT COUNT(*) AS n, COALESCE(SUM(a.savings), 0) AS s FROM approvals a "
-        "JOIN part_requests r ON r.id = a.request_id WHERE a.status = 'approved' AND r.dealership_id = ?",
+        "SELECT COUNT(*) AS n, COALESCE(SUM(a.savings), 0) AS s FROM pr_approvals a "
+        "JOIN pr_part_requests r ON r.id = a.request_id WHERE a.status = 'approved' AND r.dealership_id = ?",
         (dealership_id,)).fetchone()
     inv = conn.execute(
-        "SELECT COUNT(*) AS n, COALESCE(SUM(p.price), 0) AS s FROM parts p JOIN vehicles v ON v.id = p.vehicle_id "
+        "SELECT COUNT(*) AS n, COALESCE(SUM(p.price), 0) AS s FROM pr_parts p JOIN pr_vehicles v ON v.id = p.vehicle_id "
         "WHERE p.status = 'available' AND p.dealership_id = ?", (dealership_id,)).fetchone()
-    reqs = conn.execute("SELECT status, COUNT(*) AS n FROM part_requests WHERE dealership_id = ? GROUP BY status",
+    reqs = conn.execute("SELECT status, COUNT(*) AS n FROM pr_part_requests WHERE dealership_id = ? GROUP BY status",
                         (dealership_id,)).fetchall()
     return {
         "parts_reused": approved["n"],
@@ -623,15 +632,15 @@ def summary(dealership_id: int = config.HOME_DEALERSHIP_ID, conn=Depends(get_db)
         "parts_in_stock": inv["n"],
         "stock_value": round(inv["s"], 2),
         "requests": {r["status"]: r["n"] for r in reqs},
-        "pending_approvals": conn.execute("SELECT COUNT(*) FROM approvals WHERE status = 'pending'").fetchone()[0],
+        "pending_approvals": conn.execute("SELECT COUNT(*) FROM pr_approvals WHERE status = 'pending'").fetchone()[0],
         "network": {
-            "shared_parts": conn.execute("SELECT COUNT(*) FROM parts WHERE dealership_id = ? AND shared = 1 AND status = 'available'",
+            "shared_parts": conn.execute("SELECT COUNT(*) FROM pr_parts WHERE dealership_id = ? AND shared = 1 AND status = 'available'",
                                          (dealership_id,)).fetchone()[0],
             "incoming_pending": conn.execute(
-                "SELECT COUNT(*) FROM trade_requests WHERE status = 'pending' AND to_dealership_id = ?",
+                "SELECT COUNT(*) FROM pr_trade_requests WHERE status = 'pending' AND to_dealership_id = ?",
                 (dealership_id,)).fetchone()[0],
             "deals_done": conn.execute(
-                "SELECT COUNT(*) FROM trade_requests WHERE status = 'accepted' AND from_dealership_id = ?",
+                "SELECT COUNT(*) FROM pr_trade_requests WHERE status = 'accepted' AND from_dealership_id = ?",
                 (dealership_id,)).fetchone()[0],
         },
     }

@@ -25,7 +25,7 @@ def used_market(db, category: str, make: str | None, model: str | None) -> dict 
     """{median, low, high, count, currency, source} from eBay used listings, or None."""
     query = " ".join(x for x in (make, model, part_images.part_words(category)) if x)
     key = f"price:{query.lower()}"
-    row = db.execute("SELECT payload FROM price_checks WHERE query = ?", (key,)).fetchone()
+    row = db.execute("SELECT payload FROM pr_price_checks WHERE query = ?", (key,)).fetchone()
     if row:
         return json.loads(row["payload"]) if row["payload"] else None
     if not part_images.ebay_configured() or not net.online() or part_images.calls_used(db) >= config.EBAY_BUDGET:
@@ -33,7 +33,7 @@ def used_market(db, category: str, make: str | None, model: str | None) -> dict 
     token = part_images.ebay_token()
     if not token:
         return None
-    db.execute("INSERT INTO api_usage (service, calls) VALUES (?, 1) "
+    db.execute("INSERT INTO pr_api_usage (service, calls) VALUES (?, 1) "
                "ON CONFLICT(service) DO UPDATE SET calls = calls + 1", (part_images.SERVICE,))
     db.commit()
     try:
@@ -61,7 +61,7 @@ def used_market(db, category: str, make: str | None, model: str | None) -> dict 
         prices.sort()
         result = {"median": round(statistics.median(prices), -1), "low": prices[0], "high": prices[-1],
                   "count": len(prices), "currency": currency, "source": "ebay_used_listings"}
-    db.execute("INSERT OR REPLACE INTO price_checks (query, payload, fetched_at) VALUES (?, ?, ?)",
+    db.execute("INSERT OR REPLACE INTO pr_price_checks (query, payload, fetched_at) VALUES (?, ?, ?)",
                (key, json.dumps(result) if result else None, now()))
     db.commit()
     return result

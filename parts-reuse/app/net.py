@@ -27,7 +27,7 @@ def online() -> bool:
 def report(exc: BaseException) -> None:
     """Call from an except block. Pauses external calls if the error means 'no network'."""
     global _paused_until
-    no_network = isinstance(exc, httpx.TransportError)  # connect, timeout, proxy, network errors
+    no_network = isinstance(exc, httpx.TransportError) and not isinstance(exc, httpx.TimeoutException)
     try:
         import anthropic
 

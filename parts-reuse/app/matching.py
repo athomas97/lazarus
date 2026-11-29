@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 
-from . import catalog
+from . import catalog, images
 
 CONFIRMED_BASE = 0.90
 POSSIBLE_BASE = 0.50
@@ -113,7 +113,7 @@ def find_matches(db, target: dict, category: str, home_dealership_id: int, inclu
     sql = (
         "SELECT p.*, v.vin AS donor_vin, v.year, v.make, v.model, v.trim, v.engine, v.mileage_km, "
         "p.dealership_id AS owner_id, d.name AS dealership_name "
-        "FROM parts p JOIN vehicles v ON v.id = p.vehicle_id JOIN dealerships d ON d.id = p.dealership_id "
+        "FROM pr_parts p JOIN pr_vehicles v ON v.id = p.vehicle_id JOIN pr_dealerships d ON d.id = p.dealership_id "
         f"WHERE p.status = 'available' AND p.group_id IN ({marks})"
     )
     params: list = list(group_ids)
@@ -157,7 +157,7 @@ def find_matches(db, target: dict, category: str, home_dealership_id: int, inclu
             "reasons": reasons,
             "checklist": build_checklist(group, donor, target, is_possible),
             "notes": part["notes"],
-            "donor": {**donor, "vin": part["donor_vin"]},
+            "donor": {**donor, "vin": part["donor_vin"], "image_url": images.image_url_for(db, part["donor_vin"])},
             "dealership_id": part["owner_id"],
             "dealership_name": part["dealership_name"],
             "external": external,

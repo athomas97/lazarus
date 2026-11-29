@@ -41,7 +41,7 @@ def build_offers(db, req: dict) -> dict:
     """Organic offers sorted by price, plus up to MAX_SPONSORED sponsored slots."""
     new_price, part_name = base_price(req)
     organic = []
-    for s in db.execute("SELECT * FROM suppliers ORDER BY id"):
+    for s in db.execute("SELECT * FROM pr_suppliers ORDER BY id"):
         if not _covers(s["makes"], req["make"]):
             continue
         organic.append({
@@ -56,7 +56,7 @@ def build_offers(db, req: dict) -> dict:
 
     sponsored = []
     campaigns = db.execute(
-        "SELECT * FROM ad_campaigns WHERE active = 1 AND budget - spent >= bid_per_click "
+        "SELECT * FROM pr_ad_campaigns WHERE active = 1 AND budget - spent >= bid_per_click "
         "ORDER BY bid_per_click DESC, id").fetchall()
     for c in campaigns:
         offer = by_supplier.get(c["supplier_id"])
@@ -67,7 +67,7 @@ def build_offers(db, req: dict) -> dict:
         if any(s["supplier_id"] == c["supplier_id"] for s in sponsored):
             continue
         sponsored.append({**offer, "sponsored": True, "campaign_id": c["id"], "headline": c["headline"]})
-        db.execute("INSERT INTO ad_events (campaign_id, request_id, kind, created_at) VALUES (?, ?, 'impression', ?)",
+        db.execute("INSERT INTO pr_ad_events (campaign_id, request_id, kind, created_at) VALUES (?, ?, 'impression', ?)",
                    (c["id"], req["id"], now()))
         if len(sponsored) == MAX_SPONSORED:
             break
@@ -78,7 +78,7 @@ def build_offers(db, req: dict) -> dict:
 def find_offer(db, req: dict, supplier_id: int) -> dict | None:
     """Recompute the offer server-side so a client can't change price or ad attribution."""
     new_price, _ = base_price(req)
-    s = db.execute("SELECT * FROM suppliers WHERE id = ?", (supplier_id,)).fetchone()
+    s = db.execute("SELECT * FROM pr_suppliers WHERE id = ?", (supplier_id,)).fetchone()
     if s is None or not _covers(s["makes"], req["make"]):
         return None
     return {"price": round(new_price * s["price_factor"], -1), "delivery_days": s["delivery_days"],
@@ -87,16 +87,16 @@ def find_offer(db, req: dict, supplier_id: int) -> dict | None:
 
 def record_click(db, campaign_id: int, req: dict, supplier_id: int) -> float:
     """Charge one click if the campaign is real, belongs to the supplier and has budget. Returns the cost."""
-    c = db.execute("SELECT * FROM ad_campaigns WHERE id = ? AND supplier_id = ? AND active = 1",
+    c = db.execute("SELECT * FROM pr_ad_campaigns WHERE id = ? AND supplier_id = ? AND active = 1",
                    (campaign_id, supplier_id)).fetchone()
     if c is None or c["budget"] - c["spent"] < c["bid_per_click"]:
         return 0.0
-    shown = db.execute("SELECT 1 FROM ad_events WHERE campaign_id = ? AND request_id = ? AND kind = 'impression'",
+    shown = db.execute("SELECT 1 FROM pr_ad_events WHERE campaign_id = ? AND request_id = ? AND kind = 'impression'",
                        (campaign_id, req["id"])).fetchone()
     if not shown:
         return 0.0  # only charge for ads that were actually shown for this request
-    db.execute("UPDATE ad_campaigns SET spent = spent + ? WHERE id = ?", (c["bid_per_click"], campaign_id))
-    db.execute("INSERT INTO ad_events (campaign_id, request_id, kind, cost, created_at) VALUES (?, ?, 'click', ?, ?)",
+    db.execute("UPDATE pr_ad_campaigns SET spent = spent + ? WHERE id = ?", (c["bid_per_click"], campaign_id))
+    db.execute("INSERT INTO pr_ad_events (campaign_id, request_id, kind, cost, created_at) VALUES (?, ?, 'click', ?, ?)",
                (campaign_id, req["id"], c["bid_per_click"], now()))
     return c["bid_per_click"]
 
@@ -105,8 +105,8 @@ def report(db) -> dict:
     rows = db.execute(
         "SELECT c.id, c.headline, s.name AS supplier, c.bid_per_click, c.budget, c.spent, "
         "SUM(e.kind = 'impression') AS impressions, SUM(e.kind = 'click') AS clicks "
-        "FROM ad_campaigns c JOIN suppliers s ON s.id = c.supplier_id "
-        "LEFT JOIN ad_events e ON e.campaign_id = c.id GROUP BY c.id ORDER BY c.id").fetchall()
+        "FROM pr_ad_campaigns c JOIN pr_suppliers s ON s.id = c.supplier_id "
+        "LEFT JOIN pr_ad_events e ON e.campaign_id = c.id GROUP BY c.id ORDER BY c.id").fetchall()
     campaigns = []
     for r in rows:
         imp, clk = r["impressions"] or 0, r["clicks"] or 0

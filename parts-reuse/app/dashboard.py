@@ -22,7 +22,7 @@ VERSION = 1
 def _envelope(dealership_id: int | None, conn, **data) -> dict:
     dealer = None
     if dealership_id:
-        row = conn.execute("SELECT id, name FROM dealerships WHERE id = ?", (dealership_id,)).fetchone()
+        row = conn.execute("SELECT id, name FROM pr_dealerships WHERE id = ?", (dealership_id,)).fetchone()
         if row is None:
             raise HTTPException(404, "Dealership not found")
         dealer = dict(row)
@@ -38,20 +38,20 @@ def _where(dealership_id: int | None, column: str) -> tuple[str, tuple]:
 def summary(dealership_id: int | None = None, conn=Depends(get_db)):
     """Headline numbers. Omit dealership_id for the whole dealer network."""
     w, p = _where(dealership_id, "r.dealership_id")
-    reused = conn.execute("SELECT COUNT(*) AS n, COALESCE(SUM(a.savings), 0) AS s FROM approvals a "
-                          "JOIN part_requests r ON r.id = a.request_id WHERE a.status = 'approved'" + w, p).fetchone()
+    reused = conn.execute("SELECT COUNT(*) AS n, COALESCE(SUM(a.savings), 0) AS s FROM pr_approvals a "
+                          "JOIN pr_part_requests r ON r.id = a.request_id WHERE a.status = 'approved'" + w, p).fetchone()
     w2, p2 = _where(dealership_id, "dealership_id")
-    stock = conn.execute("SELECT COUNT(*) AS n, COALESCE(SUM(price), 0) AS s FROM parts WHERE status = 'available'" + w2,
+    stock = conn.execute("SELECT COUNT(*) AS n, COALESCE(SUM(price), 0) AS s FROM pr_parts WHERE status = 'available'" + w2,
                          p2).fetchone()
     deal_filter = " AND (from_dealership_id = ? OR to_dealership_id = ?)" if dealership_id else ""
     deal_params = (dealership_id, dealership_id) if dealership_id else ()
-    deals = conn.execute("SELECT COUNT(*) FROM trade_requests WHERE status = 'accepted'" + deal_filter, deal_params).fetchone()[0]
-    waiting = conn.execute("SELECT COUNT(*) FROM trade_requests WHERE status = 'pending'"
+    deals = conn.execute("SELECT COUNT(*) FROM pr_trade_requests WHERE status = 'accepted'" + deal_filter, deal_params).fetchone()[0]
+    waiting = conn.execute("SELECT COUNT(*) FROM pr_trade_requests WHERE status = 'pending'"
                            + (" AND to_dealership_id = ?" if dealership_id else ""), (dealership_id,) if dealership_id else ()).fetchone()[0]
     w3, p3 = _where(dealership_id, "r.dealership_id")
-    orders = conn.execute("SELECT COUNT(*) FROM supplier_orders o JOIN part_requests r ON r.id = o.request_id "
+    orders = conn.execute("SELECT COUNT(*) FROM pr_supplier_orders o JOIN pr_part_requests r ON r.id = o.request_id "
                           "WHERE o.status = 'approved'" + w3, p3).fetchone()[0]
-    pending = conn.execute("SELECT COUNT(*) FROM approvals a JOIN part_requests r ON r.id = a.request_id "
+    pending = conn.execute("SELECT COUNT(*) FROM pr_approvals a JOIN pr_part_requests r ON r.id = a.request_id "
                            "WHERE a.status = 'pending'" + w3, p3).fetchone()[0]
     life = afterlife.dealership_totals(conn, dealership_id)
     return _envelope(dealership_id, conn, currency="CAD", metrics={
@@ -75,25 +75,25 @@ def activity(dealership_id: int | None = None, limit: int = Query(10, ge=1, le=1
     w, p = _where(dealership_id, "v.dealership_id")
     events = [{"at": r["created_at"], "kind": "trade_in", "text": f"Took in a {r['car']}", "amount": None}
               for r in conn.execute("SELECT v.created_at, v.year || ' ' || v.make || ' ' || v.model AS car "
-                                    "FROM vehicles v WHERE 1=1" + w, p)]
+                                    "FROM pr_vehicles v WHERE 1=1" + w, p)]
     w, p = _where(dealership_id, "r.dealership_id")
     events += [{"at": r["decided_at"], "kind": "part_reused", "amount": r["savings"],
                 "text": f"Reused a part on a {r['car']}: {catalog.group_by_id(r['group_id'])['name']}"}
                for r in conn.execute("SELECT a.decided_at, a.savings, p.group_id, r.year || ' ' || r.make || ' ' || r.model AS car "
-                                     "FROM approvals a JOIN part_requests r ON r.id = a.request_id JOIN parts p ON p.id = a.part_id "
+                                     "FROM pr_approvals a JOIN pr_part_requests r ON r.id = a.request_id JOIN pr_parts p ON p.id = a.part_id "
                                      "WHERE a.status = 'approved'" + w, p)]
     events += [{"at": r["created_at"], "kind": "supplier_order", "amount": r["quoted_price"],
                 "text": f"Ordered new from {r['supplier']}: {catalog.STANDARD_PARTS.get(r['category'], (r['category'],))[0]}"}
-               for r in conn.execute("SELECT o.created_at, o.quoted_price, r.category, s.name AS supplier FROM supplier_orders o "
-                                     "JOIN part_requests r ON r.id = o.request_id JOIN suppliers s ON s.id = o.supplier_id "
+               for r in conn.execute("SELECT o.created_at, o.quoted_price, r.category, s.name AS supplier FROM pr_supplier_orders o "
+                                     "JOIN pr_part_requests r ON r.id = o.request_id JOIN pr_suppliers s ON s.id = o.supplier_id "
                                      "WHERE o.status = 'approved'" + w, p)]
     f = " AND (t.from_dealership_id = ? OR t.to_dealership_id = ?)" if dealership_id else ""
     events += [{"at": r["decided_at"], "kind": "partner_deal", "amount": r["offer_price"],
                 "text": f"{r['seller']} {'swapped' if r['kind'] == 'trade' else 'sold'} a part to {r['buyer']}: "
                         f"{catalog.group_by_id(r['group_id'])['name']}"}
                for r in conn.execute("SELECT t.decided_at, t.kind, t.offer_price, p.group_id, b.name AS buyer, s.name AS seller "
-                                     "FROM trade_requests t JOIN parts p ON p.id = t.part_id "
-                                     "JOIN dealerships b ON b.id = t.from_dealership_id JOIN dealerships s ON s.id = t.to_dealership_id "
+                                     "FROM pr_trade_requests t JOIN pr_parts p ON p.id = t.part_id "
+                                     "JOIN pr_dealerships b ON b.id = t.from_dealership_id JOIN pr_dealerships s ON s.id = t.to_dealership_id "
                                      "WHERE t.status = 'accepted'" + f, (dealership_id, dealership_id) if dealership_id else ())]
     weight = {"part_reused": 3, "partner_deal": 2, "supplier_order": 1, "trade_in": 0}  # order within the same second
     events = sorted((e for e in events if e["at"]), key=lambda e: (e["at"], weight[e["kind"]]), reverse=True)[:limit]
@@ -105,8 +105,8 @@ def afterlife_list(dealership_id: int | None = None, limit: int = Query(20, ge=1
     """Per trade-in: parts given a new life, money recovered, kg kept from landfill. Details at detail_url."""
     w, p = _where(dealership_id, "dealership_id")
     cars = []
-    for v in conn.execute("SELECT * FROM vehicles WHERE 1=1" + w + " ORDER BY id DESC LIMIT ?", (*p, limit)):
-        parts = conn.execute("SELECT * FROM parts WHERE vehicle_id = ?", (v["id"],)).fetchall()
+    for v in conn.execute("SELECT * FROM pr_vehicles WHERE 1=1" + w + " ORDER BY id DESC LIMIT ?", (*p, limit)):
+        parts = conn.execute("SELECT * FROM pr_parts WHERE vehicle_id = ?", (v["id"],)).fetchall()
         fates = [afterlife.part_fate(conn, dict(x))["fate"] for x in parts]
         kg, money = afterlife.vehicle_afterlife_light(conn, v["id"])
         cars.append({"vehicle_id": v["id"], "vin": v["vin"], "car": f"{v['year']} {v['make']} {v['model']}",
@@ -126,7 +126,7 @@ def _known_cars(conn) -> tuple[set[str], dict[str, set[str]]]:
 
     makes, models = set(vinlib.WMI_MAKES.values()), {}
     pairs = [(m, md) for g in FITMENT_GROUPS for m, md, *_ in g["fits"]]
-    pairs += [(r["make"], r["model"]) for r in conn.execute("SELECT DISTINCT make, model FROM vehicles")]
+    pairs += [(r["make"], r["model"]) for r in conn.execute("SELECT DISTINCT make, model FROM pr_vehicles")]
     for make, model in pairs:
         makes.add(make)
         models.setdefault(make, set()).add(model)

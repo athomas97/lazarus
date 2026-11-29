@@ -30,7 +30,7 @@ _PERMANENT = {"invalid_input", "failed_request"}
 
 
 def calls_used(db) -> int:
-    row = db.execute("SELECT calls FROM api_usage WHERE service = ?", (SERVICE,)).fetchone()
+    row = db.execute("SELECT calls FROM pr_api_usage WHERE service = ?", (SERVICE,)).fetchone()
     return row["calls"] if row else 0
 
 
@@ -38,9 +38,32 @@ def configured() -> bool:
     return bool(config.VEHICLE_IMAGES_API_KEY)
 
 
+def has_cached_image(db, vin: str | None) -> bool:
+    """True when a non-empty car photo is already cached in pr_vehicle_images (no API call)."""
+    if not vin:
+        return False
+    row = db.execute("SELECT 1 FROM pr_vehicle_images WHERE vin = ? AND data IS NOT NULL", (vin,)).fetchone()
+    return row is not None
+
+
+def cached_count(db) -> int:
+    return db.execute("SELECT COUNT(*) FROM pr_vehicle_images WHERE data IS NOT NULL").fetchone()[0]
+
+
+def image_url_for(db, vin: str | None) -> str | None:
+    """Relative URL for a car photo when cached or fetchable without spending a live call here."""
+    if not vin:
+        return None
+    if has_cached_image(db, vin):
+        return f"/api/images/{vin}"
+    if configured() and net.online() and calls_used(db) < config.VEHICLE_IMAGES_BUDGET:
+        return f"/api/images/{vin}"
+    return None
+
+
 def get_image(db, vin: str) -> tuple[bytes, str] | None:
     """Return (image bytes, content type) for a VIN, or None if unavailable."""
-    row = db.execute("SELECT content_type, data FROM vehicle_images WHERE vin = ?", (vin,)).fetchone()
+    row = db.execute("SELECT content_type, data FROM pr_vehicle_images WHERE vin = ?", (vin,)).fetchone()
     if row:
         return (base64.b64decode(row["data"]), row["content_type"]) if row["data"] else None
 
@@ -49,14 +72,15 @@ def get_image(db, vin: str) -> tuple[bytes, str] | None:
 
     params = {"key": config.VEHICLE_IMAGES_API_KEY, "vin": vin, "format": "json", "pose": config.VEHICLE_IMAGES_POSE,
               "color": config.VEHICLE_IMAGES_COLOR, "background": "white", "size": "small", "crop": "true"}
-    db.execute("INSERT INTO api_usage (service, calls) VALUES (?, 1) "
+    db.execute("INSERT INTO pr_api_usage (service, calls) VALUES (?, 1) "
                "ON CONFLICT(service) DO UPDATE SET calls = calls + 1", (SERVICE,))
     db.commit()
     try:
-        resp = httpx.get(config.VEHICLE_IMAGES_URL, params=params, timeout=config.HTTP_TIMEOUT)
+        resp = httpx.get(config.VEHICLE_IMAGES_URL, params=params, timeout=config.VEHICLE_IMAGES_TIMEOUT)
         data = resp.json()
     except (httpx.HTTPError, ValueError) as exc:
-        net.report(exc)
+        if not isinstance(exc, httpx.TimeoutException):
+            net.report(exc)
         # Never log the exception text: the request URL contains the API key.
         log.warning("Vehicle Images call failed: %s", type(exc).__name__)
         return None
@@ -82,6 +106,6 @@ def get_image(db, vin: str) -> tuple[bytes, str] | None:
 
 
 def _store(db, vin: str, content_type: str | None, data: str | None) -> None:
-    db.execute("INSERT OR REPLACE INTO vehicle_images (vin, content_type, data, fetched_at) VALUES (?, ?, ?, ?)",
+    db.execute("INSERT OR REPLACE INTO pr_vehicle_images (vin, content_type, data, fetched_at) VALUES (?, ?, ?, ?)",
                (vin, content_type, data, now()))
     db.commit()

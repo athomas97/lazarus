@@ -148,7 +148,7 @@ def fetch_vpic(vin: str) -> dict | None:
 def decode(db, vin: str) -> dict:
     """Decode a VIN using cache, then vPIC, then the offline fallback."""
     vin = normalize(vin)
-    row = db.execute("SELECT payload FROM vin_cache WHERE vin = ?", (vin,)).fetchone()
+    row = db.execute("SELECT payload FROM pr_vin_cache WHERE vin = ?", (vin,)).fetchone()
     if row:
         return json.loads(row["payload"])
 
@@ -157,7 +157,7 @@ def decode(db, vin: str) -> dict:
         return offline_decode(vin)  # not cached, so we retry online next time
 
     db.execute(
-        "INSERT OR REPLACE INTO vin_cache (vin, payload, source, fetched_at) VALUES (?, ?, ?, ?)",
+        "INSERT OR REPLACE INTO pr_vin_cache (vin, payload, source, fetched_at) VALUES (?, ?, ?, ?)",
         (vin, json.dumps(decoded), decoded["source"], datetime.now(timezone.utc).isoformat()),
     )
     db.commit()

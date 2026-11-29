@@ -22,7 +22,7 @@ Built for any car dealership: the seed data mixes everyday cars (Honda, Toyota, 
 | Dashboard port: stable read-only JSON for the overall dealership dashboard (CORS on), plus a plain-language "do we have this part?" endpoint for Clippy | `app/dashboard.py`, `/api/dashboard/*` |
 | Real part photos: eBay listing photo, else a bundled openly licensed photo, else Wikimedia Commons (open licenses only, credited). No photo found = no picture | `app/part_images.py`, `GET /api/part-photo` |
 | Manager numbers: savings, parts reused, stock, network activity | `GET /api/summary` |
-| Guided demo of the whole workflow, plus Reset demo data (keeps paid API caches and call counters) | `static/guide.js`, `POST /api/demo/reset` |
+| Guided demo of the whole workflow, plus Reset demo data (runs on a fresh copy of `data/snapshot.json`, never touching the shared DB or snapshot) | `static/guide.js`, `POST /api/demo/reset` |
 | Works without Wi-Fi: a failed connection pauses all external calls for 60 s, so every screen falls back instantly (cached data, offline VIN decode, templates, drawn car diagram) | `app/net.py` |
 
 Clippy is for staff only: it never talks to customers, never sends anything and never approves anything. Every output is a draft or suggestion for an employee.
@@ -38,7 +38,7 @@ cp .env.example .env          # optional: add keys, see below
 uvicorn app.main:app --reload
 ```
 
-Open http://127.0.0.1:8000. The database is created and seeded on first start (`data/parts.db`). Delete that file to reset the demo. API docs are at http://127.0.0.1:8000/docs.
+Open http://127.0.0.1:8000. The app connects to the team's shared SQLite database (`DATABASE_URL`, defaulting to `sqlite:///backend/lazarus.db`, resolved relative to the repo root) and creates its own `pr_`-prefixed tables (`pr_vehicles`, `pr_parts`, etc.) with `CREATE TABLE IF NOT EXISTS` so they never clash with teammates' tables. On startup, `data/snapshot.json` is imported **only when our `pr_` tables are empty**—existing data is never dropped, truncated, or reseeded. API docs are at http://127.0.0.1:8000/docs.
 
 Run the tests (they never touch the network):
 
@@ -55,13 +55,14 @@ pytest
 | `VEHICLE_IMAGES_API_KEY` | VinAudit Vehicle Images (car photos on each match). Defaults to `MARKET_VALUES_API_KEY`; the account may need an Images trial | A drawn car diagram |
 | `EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET` | eBay Browse API: part photos and a used-price check (cached, `EBAY_BUDGET` default 200, shared) | Bundled or Wikimedia Commons photos, or none |
 | `DASHBOARD_ORIGINS` | Origins allowed to call the dashboard port from a browser, comma-separated | `*` (any origin, GET only) |
+| `DATABASE_URL` | SQLite connection URL (relative paths resolve from the repo root) | `sqlite:///backend/lazarus.db` (shared team database) |
 | `OFFLINE_MODE=1` | Never call external APIs | |
 
 Keys are read from environment variables or a local `.env` (git-ignored). No key is stored in the code.
 
 ## A-to-Z test (about 5 minutes)
 
-Start the app and open it. The app has three screens: **1 Take in a car**, **2 Find a part**, **3 Inbox**. A small **tour** card in the bottom-right corner walks you through the steps below. **Show me** fills in the VIN for each step, and the step ticks off when you finish it. **Start over** in the card (or **Reset demo data** at the bottom of the page) resets everything to the seed data.
+Start the app and open it. The app has three screens: **1 Take in a car**, **2 Find a part**, **3 Inbox**. A small **tour** card in the bottom-right corner walks you through the steps below. **Show me** fills in the VIN for each step, and the step ticks off when you finish it. **Start over** in the card (or **Reset demo data** at the bottom of the page) switches the session to a fresh temporary copy initialized from `data/snapshot.json`, leaving the shared database and `data/snapshot.json` untouched.
 
 1. **A trade-in arrives.** On Take in a car, enter VIN `WDC0G4JB7HF012345` and 120,000 km, then click **Add car**. It decodes as a 2017 Mercedes-Benz GLC 300 with a 2.0L turbo.
 2. **Save its good parts.** Tick the water pump and alternator, pick a condition, and click **Save**. Saved parts are shared with partner dealers by default.

@@ -17,9 +17,35 @@ def _load_dotenv(path: Path) -> None:
 
 
 ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = ROOT.parent
 _load_dotenv(ROOT / ".env")
 
-DB_PATH = os.environ.get("PARTS_DB", str(ROOT / "data" / "parts.db"))
+DEFAULT_DATABASE_URL = f"sqlite:///{(REPO_ROOT / 'backend' / 'lazarus.db').resolve().as_posix()}"
+DATABASE_URL = os.environ.get("DATABASE_URL") or DEFAULT_DATABASE_URL
+SNAPSHOT_PATH = ROOT / "data" / "snapshot.json"
+
+
+def database_path(url: str | None = None) -> str:
+    """Resolve a SQLAlchemy-style SQLite DATABASE_URL to a local file path.
+
+    Relative paths are resolved against the repository root (not the working directory),
+    so the default ``sqlite:///backend/lazarus.db`` always targets ``<repo>/backend/lazarus.db``.
+    """
+    raw = (url if url is not None else DATABASE_URL).strip()
+    for prefix in ("sqlite+pysqlite:///", "sqlite:///"):
+        if raw.startswith(prefix):
+            target = raw[len(prefix):]
+            if target == ":memory:":
+                return ":memory:"
+            p = Path(target)
+            if not p.is_absolute():
+                p = (REPO_ROOT / p).resolve()
+            return str(p)
+    if raw in ("sqlite:///:memory:", "sqlite://"):
+        return ":memory:"
+    raise ValueError(f"Unsupported DATABASE_URL (expected sqlite:///...): {raw}")
+
+
 ONLINE = os.environ.get("OFFLINE_MODE", "0") != "1"
 HTTP_TIMEOUT = float(os.environ.get("HTTP_TIMEOUT", "8"))
 
@@ -43,6 +69,7 @@ VEHICLE_IMAGES_API_KEY = os.environ.get("VEHICLE_IMAGES_API_KEY", MARKET_VALUES_
 VEHICLE_IMAGES_BUDGET = int(os.environ.get("VEHICLE_IMAGES_BUDGET", "40"))
 VEHICLE_IMAGES_POSE = os.environ.get("VEHICLE_IMAGES_POSE", "front_right")
 VEHICLE_IMAGES_COLOR = os.environ.get("VEHICLE_IMAGES_COLOR", "silver")
+VEHICLE_IMAGES_TIMEOUT = float(os.environ.get("VEHICLE_IMAGES_TIMEOUT", "20"))
 
 # Optional eBay Browse API for real part photos. Without keys, bundled drawings are used.
 EBAY_CLIENT_ID = os.environ.get("EBAY_CLIENT_ID", "")

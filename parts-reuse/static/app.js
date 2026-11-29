@@ -172,10 +172,11 @@ async function showAfterlife(vehicleId) {
   const whole = t.market_value
     ? `vs ${money(t.market_value.value)} ${t.market_value.type === "retail" ? "retail" : "trade-in"} value whole (VinAudit)`
     : `vs about ${money(t.scrap_value_estimate)} if scrapped whole`;
+  const imgSrc = v.image_url || (PHOTOS && v.vin ? `/api/images/${encodeURIComponent(v.vin)}` : "");
   modal(`<div class="afterlife">
     <p class="eyebrow">The afterlife of a</p>
     <h2>${esc(carName(v))}</h2>
-    ${PHOTOS && v.vin ? `<div class="al-car"><img src="/api/images/${encodeURIComponent(v.vin)}" alt="${esc(carName(v))}"
+    ${imgSrc ? `<div class="al-car"><img src="${esc(imgSrc)}" alt="${esc(carName(v))}"
       onerror="this.parentElement.remove()"></div>` : ""}
     ${v.mileage_km ? `<p class="muted small">${v.mileage_km.toLocaleString()} km at trade-in</p>` : ""}
     <div class="al-stats">
@@ -277,8 +278,9 @@ function carSvg(cat, caption) {
 // A photo of the car when available; if it fails to load, the diagram replaces it (see the error listener below).
 function carThumb(car, cat, caption) {
   const svg = carSvg(cat, caption);
-  const img = PHOTOS && car.vin
-    ? `<img src="/api/images/${encodeURIComponent(car.vin)}" alt="${esc(carName(car))}" loading="lazy" data-cat="${esc(cat)}">` : "";
+  const src = car.image_url || (PHOTOS && car.vin ? `/api/images/${encodeURIComponent(car.vin)}` : "");
+  const img = src
+    ? `<img src="${esc(src)}" alt="${esc(carName(car))}" loading="lazy" data-cat="${esc(cat)}">` : "";
   return `<figure class="thumb${img ? " has-photo" : ""}">${img || svg}${img ? `<span class="photo-spot">${svg}</span>` : ""}
     <figcaption>${esc(caption)}<br><b>${esc(carName(car))}</b></figcaption></figure>`;
 }

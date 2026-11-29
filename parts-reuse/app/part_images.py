@@ -60,7 +60,7 @@ def ebay_configured() -> bool:
 
 
 def calls_used(db) -> int:
-    row = db.execute("SELECT calls FROM api_usage WHERE service = ?", (SERVICE,)).fetchone()
+    row = db.execute("SELECT calls FROM pr_api_usage WHERE service = ?", (SERVICE,)).fetchone()
     return row["calls"] if row else 0
 
 
@@ -70,14 +70,14 @@ def part_words(category: str) -> str:
 
 
 def _cached(db, key: str):
-    row = db.execute("SELECT * FROM part_photos WHERE query = ?", (key,)).fetchone()
+    row = db.execute("SELECT * FROM pr_part_photos WHERE query = ?", (key,)).fetchone()
     if row is None:
         return False, None
     return True, (json.loads(row["meta"]) if row["url"] else None)
 
 
 def _cache(db, key: str, photo: dict | None) -> None:
-    db.execute("INSERT OR REPLACE INTO part_photos (query, url, meta, fetched_at) VALUES (?, ?, ?, ?)",
+    db.execute("INSERT OR REPLACE INTO pr_part_photos (query, url, meta, fetched_at) VALUES (?, ?, ?, ?)",
                (key, photo["url"] if photo else None, json.dumps(photo) if photo else None, now()))
     db.commit()
 
@@ -112,7 +112,7 @@ def _ebay(db, category: str, make: str | None, model: str | None) -> dict | None
     token = ebay_token()
     if not token:
         return None
-    db.execute("INSERT INTO api_usage (service, calls) VALUES (?, 1) "
+    db.execute("INSERT INTO pr_api_usage (service, calls) VALUES (?, 1) "
                "ON CONFLICT(service) DO UPDATE SET calls = calls + 1", (SERVICE,))
     db.commit()
     try:
