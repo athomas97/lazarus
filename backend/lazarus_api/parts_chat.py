@@ -99,8 +99,8 @@ def search_parts(search: PartsSearch) -> PartsAnswer:
     params: list[str | int] = [part, name_pattern]
     if search.year and search.make and search.model:
         conditions.append(
-            "EXISTS (SELECT 1 FROM part_fitments f WHERE f.part_number = p.part_number "
-            "AND lower(f.make) = ? AND lower(f.model) = ? AND ? BETWEEN f.year_from AND f.year_to)"
+            "lower(p.fits_make) = ? AND lower(p.fits_model) = ? "
+            "AND ? BETWEEN p.fits_year_from AND p.fits_year_to"
         )
         params.extend([search.make.casefold(), search.model.casefold(), search.year])
 
@@ -152,7 +152,7 @@ def parse_local(question: str, previous: PartsSearch) -> PartsSearch:
     text = re.sub(r"\b(driver|passenger)-side\b", r"\1", question.casefold())
     with closing(inventory_connection()) as db:
         catalog = db.execute("SELECT DISTINCT part_number, name FROM parts").fetchall()
-        vehicles = db.execute("SELECT DISTINCT make, model FROM part_fitments").fetchall()
+        vehicles = db.execute("SELECT DISTINCT fits_make AS make, fits_model AS model FROM parts WHERE fits_make IS NOT NULL").fetchall()
 
     def mentioned(term: str) -> bool:
         return re.search(r"(?<![\w-])" + re.escape(term.casefold()) + r"(?![\w-])", text) is not None
