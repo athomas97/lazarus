@@ -236,8 +236,6 @@ def create_app(factory: OrchestratorFactory | None = None, *, fake: bool = False
 
     @app.get("/api/parts")
     def parts_lookup(filters: PartsSearch = Query()) -> PartsAnswer:
-        if not state.fake:
-            raise HTTPException(404, "Demo parts lookup unavailable")
         try:
             return search_parts(filters)
         except sqlite3.Error:
@@ -245,8 +243,6 @@ def create_app(factory: OrchestratorFactory | None = None, *, fake: bool = False
 
     @app.post("/api/parts/ask")
     async def ask_parts(body: PartsQuestionIn) -> PartsChatAnswer:
-        if not state.fake:
-            raise HTTPException(404, "Demo parts chat unavailable")
         question = body.question.strip()
         context = body.context or ChatContext()
         reference = drafts.SERVICE_ID.search(question)
@@ -286,8 +282,6 @@ def create_app(factory: OrchestratorFactory | None = None, *, fake: bool = False
     @app.get("/api/employees/{employee_id}/morning-report")
     async def morning_report(employee_id: str) -> MorningReport:
         # The seeded employee ID is for the demo, not an authentication credential.
-        if not state.fake:
-            raise HTTPException(404, "Demo report unavailable")
         report = await generate_morning_report(
             orch().ctx,
             employee_id,

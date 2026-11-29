@@ -245,3 +245,14 @@ def test_rejected_staff_draft_cannot_be_sent(client):
     rejected = client.post(f"{action}/reject", json={"reason": "Verify the ETA first."})
     assert rejected.status_code == 200 and rejected.json()["status"] == "rejected"
     assert client.post(f"{action}/send", json={"revision": 1}).status_code == 409
+
+
+def test_briefing_and_chat_also_work_with_live_backends(inventory_db):
+    """Live mode (LAZARUS_FAKE=0) only swaps the AI backends; the briefing, parts lookup and chat stay on."""
+    with TestClient(create_app(_factory, fake=False)) as live:
+        assert live.get("/api/health").json()["fake"] is False
+        assert live.get("/api/employees/E001/morning-report").status_code == 200
+        lookup = live.get("/api/parts", params={"part": "window regulator", "year": 2018, "make": "Alfa Romeo", "model": "Giulia"})
+        assert lookup.status_code == 200 and lookup.json()["status"] == "available"
+        chat = live.post("/api/parts/ask", json={"question": "Hi whats good"})
+        assert chat.status_code == 200 and chat.json()["answer"]
