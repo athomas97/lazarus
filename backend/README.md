@@ -76,8 +76,8 @@ python api_keys.py list # list stored keys, masked
 | File | What it does |
 |---|---|
 | `models.py` | Table definitions, enums and the database connection |
-| `seeds.py` | Demo data: Jake (flatlining purchase lead), Maria (19-day parts wait), donor car, parts, Alex Chen (E001) |
-| `queries.py` | Pulse, bait-and-switch self-check, parts options (safety filtered), trade-in candidates |
+| `seeds.py` | Demo data: 5 cars for sale, Jake, Maria, Dana's new-arrival match, parts, Alex Chen (E001) with drafts to approve |
+| `queries.py` | Pulse, bait-and-switch self-check, parts options (safety filtered), trade-in candidates, new-arrival matches, an employee's to-do list |
 | `crypto.py` | Encrypts API keys at rest using `LAZARUS_SECRET_KEY` |
 | `api_keys.py` | Add, list and read the active `text` and `voice` credentials |
 
@@ -87,13 +87,31 @@ python api_keys.py list # list stored keys, masked
   - **Class** (what they want): `browsing`, `test_drive`, `purchase`, `repair`, `trade_in`
   - **Status** (where they are): `new`, `interested`, `closed`, `won`, `lost`
   - **Source** (how they came): `phone`, `walk_in`, `website`
+  - **Owner:** every lead is assigned to an employee (`assigned_employee_id`).
 - **Pulse** is calculated, not stored, and only for `new` and `interested` leads: 0–2 days since contact = healthy, 3–4 = weak, 5–14 = flatlining, 15+ = dead.
-- **Consent:** only text customers with `sms_opt_in = true`. `contact_preferences` is how they would like to be contacted; `sms_opt_in` is whether we are allowed to text them.
+- **Human approval for every customer message.** Agents only draft. Each draft is an `agent_actions` row with `approval_status = pending`, assigned to an employee; nothing is sent until they approve. This includes service updates.
+- **Service updates:** a car moves through `dropped_off → waiting_parts → in_progress → ready → picked_up`. Each move is recorded in `service_status_changes`, and can produce a draft update for the customer.
+- **New arrivals:** when a car arrives that is **similar** to what a `new`, `interested` or `closed` lead wanted, Lazarus drafts a message. Similar = same model, within **±2 years**, within **±15 %** of the price (`YEAR_RANGE`, `PRICE_RANGE` in `queries.py`).
+- **Consent:** only text customers with `sms_opt_in = true`; otherwise use their `contact_preferences` (e.g. email). `contact_preferences` is how they would like to be contacted; `sms_opt_in` is whether we are allowed to text them.
+- **Message types:** `service_update`, `follow_up`, `trade_in`, `new_arrival`, `other`.
 - **Bait-and-switch guard:** a vehicle must be `for_sale` before a message mentions it.
-- **Safety:** parts marked `safety_critical` or `open_recall` are never offered.
+- **Parts:** each part records which cars it fits (`fits_make`, `fits_model`, `fits_year_from`–`fits_year_to`). Parts marked `safety_critical` or `open_recall` are never offered.
 - **Trade-in candidate:** repair ≥ $3,000 **or** waiting ≥ 14 days.
-- **Human in the loop:** agents draft; an employee approves every customer message (`agent_actions.approval_status`).
 - **API keys** are encrypted in `api_credentials` and never sent to the frontend.
+
+### Demo data (`seeds.py`)
+
+Five cars for sale (prices are made up):
+
+| Car | Price | Role in the demo |
+|---|---|---|
+| 2021 Ford F-150 XLT | $42,900 | Replaces the 2022 F-150 Jake asked about (sold 1 hour ago) |
+| 2024 Ford Escape SE | $33,500 | Priya's test drive |
+| 2020 Ford Mustang EcoBoost | $31,900 | Luis's lead (gone dead) |
+| 2021 Ford Edge SEL | $29,900 | Extra inventory |
+| 2022 Ford Bronco Sport Big Bend | $34,500 | **Arrived today**, similar to the 2023 Bronco Sport Dana browsed → new-arrival email draft |
+
+Also: Maria's 2017 Giulia (19 days waiting on a part from Italy), the 2018 Giulia donor car headed to auction, and Alex Chen (E001), who owns all leads and has two drafts waiting for approval.
 
 ### ERD
 
@@ -103,16 +121,18 @@ erDiagram
     CUSTOMERS |o--o{ VEHICLES : "owns"
     CUSTOMERS ||--o{ SERVICE_REQUESTS : "books"
     CUSTOMERS ||--o{ MESSAGES : "sends/receives"
+    EMPLOYEES |o--o{ LEADS : "owns"
+    EMPLOYEES |o--o{ AGENT_ACTIONS : "approves"
     VEHICLES |o--o{ LEADS : "is wanted in"
     VEHICLES ||--o{ SERVICE_REQUESTS : "is serviced in"
     VEHICLES |o--o{ PARTS : "donates"
+    SERVICE_REQUESTS ||--o{ SERVICE_STATUS_CHANGES : "moves through"
     SERVICE_REQUESTS |o--o{ LEADS : "creates"
     SERVICE_REQUESTS |o--o| PARTS : "reserves"
     LEADS |o--o{ MESSAGES : "has"
     SERVICE_REQUESTS |o--o{ MESSAGES : "has"
     LEADS |o--o{ AGENT_ACTIONS : "triggers"
     SERVICE_REQUESTS |o--o{ AGENT_ACTIONS : "triggers"
-    PARTS }o..o{ PART_FITMENTS : "matched by part_number"
 
     CUSTOMERS {
         int id PK
@@ -136,6 +156,8 @@ erDiagram
         string model
         int year
         int mileage_km
+        decimal price
+        datetime arrived_at
         string inventory_status
         int owner_customer_id FK
     }
@@ -144,6 +166,7 @@ erDiagram
         int customer_id FK
         int vehicle_interest_id FK
         int service_request_id FK
+        int assigned_employee_id FK
         string lead_class
         string source
         string status
@@ -154,6 +177,7 @@ erDiagram
         int customer_id FK
         int lead_id FK
         int service_request_id FK
+        string message_type
         string direction
         string channel
         string tag
@@ -169,6 +193,13 @@ erDiagram
         datetime opened_at
         int reserved_part_id FK
     }
+    SERVICE_STATUS_CHANGES {
+        int id PK
+        int service_request_id FK
+        string status
+        datetime changed_at
+        string note
+    }
     PARTS {
         int id PK
         string part_number
@@ -178,20 +209,18 @@ erDiagram
         int lead_time_days
         bool safety_critical
         bool open_recall
-    }
-    PART_FITMENTS {
-        int id PK
-        string part_number
-        string make
-        string model
-        int year_from
-        int year_to
+        string fits_make
+        string fits_model
+        int fits_year_from
+        int fits_year_to
     }
     AGENT_ACTIONS {
         int id PK
         string agent_name
+        string action_type
         int lead_id FK
         int service_request_id FK
+        int assigned_employee_id FK
         string recommendation
         string approval_status
     }
@@ -205,8 +234,6 @@ erDiagram
         bool is_active
     }
 ```
-
-`EMPLOYEES` and `API_CREDENTIALS` are not linked to other tables yet. Planned: `agent_actions.assigned_employee_id` so each employee sees their own tasks.
 
 ## Notes
 

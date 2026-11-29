@@ -7,10 +7,11 @@ Tables
 customers        people the dealership talks to
 vehicles         every car: for sale, sold, customer-owned, or a donor headed to auction
 leads            a person who contacted us (call, walk-in, website): what they want + where they are
-messages         every text/email/call with a timestamp (powers pulse + metrics)
+messages         every text/email/call with a timestamp and type (powers pulse + metrics)
+employees        dealership staff; leads and agent actions are assigned to them
 service_requests a car in the shop and what it is waiting on
-parts            physical parts we could use (from a donor car, salvage yard or supplier)
-part_fitments    which make/model/years a part number fits (the reusability index)
+service_status_changes  history of each service status change (drives customer updates)
+parts            parts we could use (donor car, salvage yard or supplier) + which cars they fit
 agent_actions    every step an AI agent took, and whether a human approved it
 api_credentials  AI provider settings (voice + text), with the API key encrypted
 """
@@ -80,11 +81,20 @@ class PartSource(str, enum.Enum):
     new_oem = "new_oem"                 # new from the manufacturer
 
 
-class ServiceStatus(str, enum.Enum):
+class ServiceStatus(str, enum.Enum):     # the car's journey through the shop
+    dropped_off = "dropped_off"
     waiting_parts = "waiting_parts"
     in_progress = "in_progress"
     ready = "ready"
-    closed = "closed"
+    picked_up = "picked_up"
+
+
+class MessageType(str, enum.Enum):      # what a customer message is about
+    service_update = "service_update"   # status of their car in the shop
+    follow_up = "follow_up"             # lead gone quiet
+    trade_in = "trade_in"               # trade-in offer
+    new_arrival = "new_arrival"         # a similar car just arrived
+    other = "other"
 
 
 class ApprovalStatus(str, enum.Enum):
@@ -129,6 +139,8 @@ class Vehicle(Base):
     trim: Mapped[Optional[str]] = mapped_column(String(40))
     year: Mapped[int] = mapped_column(Integer)
     mileage_km: Mapped[Optional[int]] = mapped_column(Integer)
+    price: Mapped[Optional[float]] = mapped_column(Numeric(10, 2))           # asking price (for_sale cars)
+    arrived_at: Mapped[Optional[datetime]] = mapped_column(DateTime)         # when it joined our inventory
     inventory_status: Mapped[InventoryStatus] = mapped_column(Enum(InventoryStatus))
     status_changed_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     owner_customer_id: Mapped[Optional[int]] = mapped_column(ForeignKey("customers.id"))
@@ -144,6 +156,7 @@ class Lead(Base):
     customer_id: Mapped[int] = mapped_column(ForeignKey("customers.id"))
     vehicle_interest_id: Mapped[Optional[int]] = mapped_column(ForeignKey("vehicles.id"))
     service_request_id: Mapped[Optional[int]] = mapped_column(ForeignKey("service_requests.id"))  # repair / trade-in leads
+    assigned_employee_id: Mapped[Optional[int]] = mapped_column(ForeignKey("employees.id"))  # who owns this lead
     lead_class: Mapped[LeadClass] = mapped_column(Enum(LeadClass))
     source: Mapped[LeadSource] = mapped_column(Enum(LeadSource))
     status: Mapped[LeadStatus] = mapped_column(Enum(LeadStatus), default=LeadStatus.new)
@@ -154,6 +167,7 @@ class Lead(Base):
     customer: Mapped[Customer] = relationship(back_populates="leads")
     vehicle_interest: Mapped[Optional[Vehicle]] = relationship()
     service_request: Mapped[Optional["ServiceRequest"]] = relationship()
+    assigned_employee: Mapped[Optional["Employee"]] = relationship()
     messages: Mapped[list["Message"]] = relationship(back_populates="lead")
 
 
@@ -164,6 +178,7 @@ class Message(Base):
     customer_id: Mapped[int] = mapped_column(ForeignKey("customers.id"))
     lead_id: Mapped[Optional[int]] = mapped_column(ForeignKey("leads.id"))
     service_request_id: Mapped[Optional[int]] = mapped_column(ForeignKey("service_requests.id"))
+    message_type: Mapped[MessageType] = mapped_column(Enum(MessageType), default=MessageType.other)
     direction: Mapped[str] = mapped_column(String(10))        # inbound / outbound
     channel: Mapped[str] = mapped_column(String(10))          # sms / email / call
     body: Mapped[str] = mapped_column(Text)
@@ -183,7 +198,7 @@ class ServiceRequest(Base):
     description: Mapped[str] = mapped_column(String(200))
     required_part_number: Mapped[Optional[str]] = mapped_column(String(40))
     repair_cost: Mapped[Optional[float]] = mapped_column(Numeric(10, 2))
-    status: Mapped[ServiceStatus] = mapped_column(Enum(ServiceStatus), default=ServiceStatus.in_progress)
+    status: Mapped[ServiceStatus] = mapped_column(Enum(ServiceStatus), default=ServiceStatus.dropped_off)
     opened_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     reserved_part_id: Mapped[Optional[int]] = mapped_column(ForeignKey("parts.id"))
     # wait_days is CALCULATED from opened_at, not stored
@@ -191,6 +206,22 @@ class ServiceRequest(Base):
     customer: Mapped[Customer] = relationship(back_populates="service_requests")
     vehicle: Mapped[Vehicle] = relationship()
     reserved_part: Mapped[Optional["Part"]] = relationship()
+    status_changes: Mapped[list["ServiceStatusChange"]] = relationship(
+        back_populates="service_request", order_by="ServiceStatusChange.changed_at")
+
+
+class ServiceStatusChange(Base):
+    """One row each time a car moves to a new service status. Each change can trigger a
+    customer update, which an employee must approve (see agent_actions)."""
+    __tablename__ = "service_status_changes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    service_request_id: Mapped[int] = mapped_column(ForeignKey("service_requests.id"))
+    status: Mapped[ServiceStatus] = mapped_column(Enum(ServiceStatus))
+    changed_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    note: Mapped[Optional[str]] = mapped_column(String(200))     # e.g. "part ordered from Italy, ETA 21 days"
+
+    service_request: Mapped["ServiceRequest"] = relationship(back_populates="status_changes")
 
 
 class Part(Base):
@@ -208,20 +239,13 @@ class Part(Base):
     available: Mapped[bool] = mapped_column(Boolean, default=True)
     safety_critical: Mapped[bool] = mapped_column(Boolean, default=False)  # airbags, brakes... never reuse
     open_recall: Mapped[bool] = mapped_column(Boolean, default=False)
+    # which cars this part fits (was the part_fitments table)
+    fits_make: Mapped[str] = mapped_column(String(40))
+    fits_model: Mapped[str] = mapped_column(String(40))
+    fits_year_from: Mapped[int] = mapped_column(Integer)
+    fits_year_to: Mapped[int] = mapped_column(Integer)
 
     donor_vehicle: Mapped[Optional[Vehicle]] = relationship(back_populates="donor_parts")
-
-
-class PartFitment(Base):
-    """The reusability index: which cars a part number fits."""
-    __tablename__ = "part_fitments"
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    part_number: Mapped[str] = mapped_column(String(40), index=True)
-    make: Mapped[str] = mapped_column(String(40))
-    model: Mapped[str] = mapped_column(String(40))
-    year_from: Mapped[int] = mapped_column(Integer)
-    year_to: Mapped[int] = mapped_column(Integer)
 
 
 class AgentAction(Base):
@@ -232,9 +256,14 @@ class AgentAction(Base):
     action_type: Mapped[str] = mapped_column(String(40))       # draft_message / find_parts / trade_in_alert ...
     lead_id: Mapped[Optional[int]] = mapped_column(ForeignKey("leads.id"))
     service_request_id: Mapped[Optional[int]] = mapped_column(ForeignKey("service_requests.id"))
+    assigned_employee_id: Mapped[Optional[int]] = mapped_column(ForeignKey("employees.id"))  # whose to-do list
     recommendation: Mapped[str] = mapped_column(Text)
     approval_status: Mapped[ApprovalStatus] = mapped_column(Enum(ApprovalStatus), default=ApprovalStatus.pending)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    lead: Mapped[Optional[Lead]] = relationship()
+    service_request: Mapped[Optional[ServiceRequest]] = relationship()
+    assigned_employee: Mapped[Optional[Employee]] = relationship()
 
 
 class CredentialType(str, enum.Enum):
