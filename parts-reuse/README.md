@@ -51,10 +51,11 @@ pytest
 From the repository root:
 
 ```bash
-docker compose up --build
+docker compose -f compose.demo.yaml up --build    # parts reuse on http://localhost:8090 (LAZARUS_PARTS_PORT to change)
+docker compose -f compose.dev.yaml up --build     # parts reuse on http://localhost:8002, with hot reload
 ```
 
-Then open http://localhost:8000. Both `backend` and `parts-reuse` share a single named volume mounted at `/data` (`DATABASE_URL=sqlite:////data/lazarus.db`). API keys are loaded via `parts-reuse/.env` (`env_file`) and are never baked into the image.
+Parts reuse runs next to the Lazarus API in both stacks. They share one named volume mounted at `/data` (`DATABASE_URL=sqlite:////data/lazarus.db`), so the team tables and the `pr_` tables live in one SQLite file. API keys are loaded via `parts-reuse/.env` (`env_file`) and are never baked into the image.
 
 ### Keys (all optional)
 

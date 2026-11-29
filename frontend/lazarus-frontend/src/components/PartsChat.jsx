@@ -23,10 +23,10 @@ export default function PartsChat({ onReview }) {
       const result = await api.askParts(text.trim(), context)
       setContext(result.context)
       setMessages((previous) => [...previous, {
-        role: 'Lazarus', text: result.answer, source: result.interpreted_by, actionId: result.action_id,
+        role: 'Clippy', text: result.answer, source: result.interpreted_by, actionId: result.action_id,
       }])
     } catch {
-      setMessages((previous) => [...previous, { role: 'Lazarus', text: 'I couldn’t check inventory. Try again in a moment.' }])
+      setMessages((previous) => [...previous, { role: 'Clippy', text: 'I couldn’t check inventory. Try again in a moment.' }])
     } finally {
       setLoading(false)
     }
@@ -35,7 +35,7 @@ export default function PartsChat({ onReview }) {
   return (
     <section className="card parts-chat" aria-labelledby="parts-chat-heading">
       <div className="parts-chat-heading">
-        <h2 id="parts-chat-heading">Ask Lazarus</h2>
+        <h2 id="parts-chat-heading">Ask Clippy</h2>
         {!!messages.length && (
           <button className="btn btn-ghost" disabled={loading} onClick={() => {
             setMessages([])

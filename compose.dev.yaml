@@ -1,6 +1,7 @@
 # Development stack with hot reload.
 #   docker compose -f compose.dev.yaml up --build
 #   UI  http://localhost:5173   API  http://localhost:8000/docs   Parts MCP  http://localhost:8001/mcp
+#   Parts reuse  http://localhost:8002
 #
 # AI backends are fake (no keys) unless you set LAZARUS_FAKE=0 and fill in orchestrator/.env.
 name: lazarus-dev
@@ -29,6 +30,7 @@ services:
       - "8000:8000"
       - "8765:8765"   # Twilio media stream (ngrok http 8765)
     volumes:
+      - lazarus-data:/data          # shared SQLite database (team tables + parts-reuse pr_ tables)
       - ./backend/lazarus_api:/app/backend/lazarus_api
       - ./orchestrator/orchestrator:/app/orchestrator/orchestrator
     depends_on:
@@ -41,6 +43,7 @@ services:
       dockerfile: frontend/lazarus-frontend/Dockerfile.dev
     environment:
       LAZARUS_API_URL: http://api:8000
+      VITE_PARTS_REUSE_URL: http://localhost:8002   # link on step 3; the browser opens it
     ports:
       - "5173:5173"
     volumes:
@@ -50,3 +53,24 @@ services:
       - ./frontend/lazarus-frontend/vite.config.js:/app/vite.config.js
     depends_on:
       - api
+
+  # Parts reuse module with hot reload.
+  parts-reuse:
+    build: ./parts-reuse
+    env_file:
+      - path: ./parts-reuse/.env
+        required: false
+    environment:
+      DATABASE_URL: sqlite:////data/lazarus.db
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload", "--reload-dir", "/app/app"]
+    ports:
+      - "8002:8000"
+    volumes:
+      - lazarus-data:/data
+      - ./parts-reuse/app:/app/app
+      - ./parts-reuse/static:/app/static
+    depends_on:
+      - api                         # api starts first, so the volume is filled with the seeded database
+
+volumes:
+  lazarus-data:

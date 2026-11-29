@@ -1,6 +1,6 @@
 # Demo stack: one URL, built frontend served by the API, nothing to install but Docker.
 #   docker compose -f compose.demo.yaml up --build
-#   Open http://localhost:8080
+#   Open http://localhost:8080          Parts reuse  http://localhost:8090
 #
 # Runs on fake AI backends by default (no keys, deterministic demo).
 # For real models and real phone calls: fill in orchestrator/.env, run `ngrok http 8765`, then
@@ -24,6 +24,8 @@ services:
       LAZARUS_FAKE: ${LAZARUS_FAKE:-1}
       PARTS_MCP_URL: http://parts-mcp:8001/mcp
       PARTS_MCP_COMMAND: ""
+    volumes:
+      - lazarus-data:/data          # shared SQLite database (team tables + parts-reuse pr_ tables)
     ports:
       - "${LAZARUS_DEMO_PORT:-8080}:8000"
       # Twilio media stream: `ngrok http 8765` forwards phone audio here (LAZARUS_PUBLIC_BASE_URL).
@@ -32,3 +34,22 @@ services:
       parts-mcp:
         condition: service_healthy
     restart: unless-stopped
+
+  # Parts reuse module: trade-in VIN decode, donor part matching, dealer-to-dealer sharing.
+  parts-reuse:
+    build: ./parts-reuse
+    env_file:
+      - path: ./parts-reuse/.env
+        required: false
+    environment:
+      DATABASE_URL: sqlite:////data/lazarus.db
+    volumes:
+      - lazarus-data:/data
+    ports:
+      - "${LAZARUS_PARTS_PORT:-8090}:8000"
+    depends_on:
+      - app                         # app starts first, so the volume is filled with the seeded database
+    restart: unless-stopped
+
+volumes:
+  lazarus-data:
