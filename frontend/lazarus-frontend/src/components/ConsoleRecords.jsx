@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react'
 import { Alert, Badge, Box, Button, Checkbox, Group, Paper, SegmentedControl, Stack, Text, Textarea, TextInput, Title } from '@mantine/core'
 import { IconChevronRight, IconPhone } from '@tabler/icons-react'
+import { normalizeSmsDraft, smsBudget, smsBudgetLabel } from '../sms.js'
 import { api } from '../api.js'
 import { ACTION_LABELS, money, vehicleName } from '../format.js'
 import ActionCard from './ActionCard.jsx'
@@ -42,6 +43,8 @@ function PendingAction({ recordId, onClick, ...rest }) {
   return <AsyncButton {...rest} onClick={() => onClick(recordId)} />
 }
 
+const CHANNEL_LABELS = { sms: 'SMS', email: 'Email', phone: 'Phone' }
+
 function isContactable(customer) {
   return customer && !customer.opted_out && customer.contact_preference !== 'do_not_contact'
 }
@@ -72,7 +75,7 @@ export function LeadsWorkspace({ leads, actions, inventory, onOpen, refresh, onE
           const vehicle = inventory[lead.interested_vehicle_id]
           const title = customer?.name ?? lead.lead_id
           const contactable = isContactable(customer)
-          const canRevive = contactable && ['flatlining', 'dead'].includes(lead.pulse)
+          const canRevive = contactable && customer.contact_preference !== 'phone' && ['flatlining', 'dead'].includes(lead.pulse)
           return (
             <RecordRow key={lead.lead_id} recordId={'leads-' + lead.lead_id} title={title}
               context={[vehicleName(vehicle), lead.days_since_contact + ' days since contact'].filter(Boolean).join(' · ')}
@@ -108,12 +111,12 @@ export function LeadDetail({ lead, actions, inventory, refresh, onError }) {
   const [reply, setReply] = useState('')
   const vehicle = inventory[lead.interested_vehicle_id]
   const canContact = isContactable(lead.customer)
-  const canRevive = canContact && ['flatlining', 'dead'].includes(lead.pulse)
+  const canRevive = canContact && lead.customer.contact_preference !== 'phone' && ['flatlining', 'dead'].includes(lead.pulse)
   return (
     <Stack gap="lg">
       <Group gap="xs"><Badge variant="light" color="gray">{lead.lead_id}</Badge><PulsePill pulse={lead.pulse} />{lead.tag && <Badge color="green" variant="light">{lead.tag}</Badge>}</Group>
       {vehicle && <Group gap="xs"><Text fw={600}>{vehicleName(vehicle)}</Text>{vehicle.status !== 'available' && <Badge variant="light" color="red">{vehicle.status}</Badge>}</Group>}
-      <Text c="dimmed">{lead.days_since_contact} days since contact{canContact ? ' · Prefers ' + lead.customer.contact_preference : ' · Do not contact'}</Text>
+      <Text c="dimmed">{lead.days_since_contact} days since contact{canContact ? ' · Prefers ' + CHANNEL_LABELS[lead.customer.contact_preference] : ' · Do not contact'}</Text>
       {lead.notes && <Text>{lead.notes}</Text>}
       {canRevive && <AsyncButton variant="primary" onError={onError} onClick={async () => { await api.revive(lead.lead_id); await refresh() }}>Revive lead</AsyncButton>}
       <Stack gap="sm">
@@ -147,23 +150,27 @@ function ServiceMessageComposer({ service, onBack, onSaved }) {
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
   const { service_id: serviceId, customer } = service
+  const isSms = customer.contact_preference === 'sms'
+  const budget = isSms ? smsBudget(text ?? '') : null
 
   useEffect(() => {
     let active = true
     api.previewServiceDraft(serviceId).then((preview) => {
-      if (active) setText(preview.text)
+      if (active) setText(isSms ? normalizeSmsDraft(preview.text)
+        .replace(' A technician still needs to verify that it fits before we can proceed.', ' A technician still needs to verify fit.')
+        .replace(" We'll let you know when we can confirm the next step.", '') : preview.text)
     }).catch((err) => {
       if (active) setError(err.message)
     })
     return () => { active = false }
-  }, [serviceId, attempt])
+  }, [serviceId, attempt, isSms])
 
   return (
     <Stack gap="lg">
       <Title order={3}>Review customer update</Title>
       <Paper withBorder p="md">
         <Text fw={650}>{customer.name}</Text>
-        <Text size="sm">{customer.contact_preference === 'sms' ? 'SMS' : 'Email'} · {serviceId}</Text>
+        <Text size="sm">{CHANNEL_LABELS[customer.contact_preference]} · {serviceId}</Text>
         <Text mt="xs">{vehicleName(service.vehicle)} · {service.description}</Text>
       </Paper>
       {error && <Alert color="red" role="alert">{error}</Alert>}
@@ -175,10 +182,10 @@ function ServiceMessageComposer({ service, onBack, onSaved }) {
         </>
       ) : (
         <>
-          <Textarea label="Message to customer" value={text} onChange={(event) => setText(event.currentTarget.value)}
+          <Textarea label="Message to customer" description={budget && smsBudgetLabel(budget)} error={budget?.over || undefined} value={text} onChange={(event) => setText(event.currentTarget.value)}
             minRows={5} maxLength={1000} autosize autoFocus />
           <Group gap="sm">
-            <AsyncButton variant="primary" disabled={!text.trim() || !isContactable(customer)} onError={setError}
+            <AsyncButton variant="primary" disabled={!text.trim() || !isContactable(customer) || budget?.over} onError={setError}
               onClick={async () => {
                 setError('')
                 onSaved(await api.saveServiceDraft(serviceId, text))
@@ -194,6 +201,8 @@ function ServiceMessageComposer({ service, onBack, onSaved }) {
 export function ServiceDetail({ service, actions, refresh, onError, onOpen, onCall, onDraftSaved }) {
   const [searched, setSearched] = useState(false)
   const [composing, setComposing] = useState(false)
+  const canContact = isContactable(service.customer)
+  const prefersPhone = service.customer?.contact_preference === 'phone'
   const action = actions.find((item) => item.type === 'parts_recovery' && item.entity.service_id === service.service_id && item.status !== 'rejected')
   const recommendation = action?.recommendation
   const proposed = recommendation?.eta_days
@@ -208,6 +217,9 @@ export function ServiceDetail({ service, actions, refresh, onError, onOpen, onCa
         <Group gap="xs"><Badge variant="light" color="gray">{service.service_id}</Badge><Badge variant="light" color="orange">{service.days_waiting} days waiting</Badge></Group>
         <Text fw={650}>{vehicleName(service.vehicle)}</Text>
         <Text>{service.description}</Text>
+        {service.customer && <Text size="sm" c="dimmed">{canContact
+          ? 'Preferred contact: ' + CHANNEL_LABELS[service.customer.contact_preference]
+          : 'Do not contact'}</Text>}
         <Text size="sm" c="dimmed">Part {service.part_number} · Repair quote {money(service.repair_quote_total)}</Text>
       </Stack>
       {recommendation ? (
@@ -252,9 +264,12 @@ export function ServiceDetail({ service, actions, refresh, onError, onOpen, onCa
           {searched && <Text role="status" c="dimmed">No recommendation was queued.</Text>}
         </Stack>
       )}
-      {onDraftSaved && isContactable(service.customer) && <Button variant="default" w="fit-content" onClick={() => setComposing(true)}>Draft a Customer Update</Button>}
+      {onDraftSaved && canContact && !prefersPhone && <Button variant="default" w="fit-content" onClick={() => setComposing(true)}>Draft a Customer Update</Button>}
       <MessageHistory actions={actions} entity="service_id" recordId={service.service_id} />
-      <Button variant="default" w="fit-content" leftSection={<IconPhone size={17} aria-hidden="true" />} onClick={() => onCall(service.service_id)}>Call the customer</Button>
+      {canContact && <Button variant={prefersPhone ? 'filled' : 'default'} w="fit-content"
+        leftSection={<IconPhone size={17} aria-hidden="true" />} onClick={() => onCall(service.service_id)}>
+        Call the customer
+      </Button>}
     </Stack>
   )
 }
@@ -289,10 +304,10 @@ export function ApprovalsWorkspace({ actions, filter, onFilter, onOpen, leads, s
   )
 }
 
-export function ApprovalDetail({ action, inventory, refresh, onError }) {
+export function ApprovalDetail({ action, inventory, refresh, onError, onCall, serviceCalls }) {
   return (
     <ActionCard
-      action={action} inventory={inventory} onError={onError} inDrawer
+      action={action} inventory={inventory} onError={onError} inDrawer onCall={onCall} serviceCalls={serviceCalls}
       onApprove={async (id, revision) => { await api.approve(id, revision); await refresh() }}
       onEdit={async (id, revision, text, regenerate) => { await api.editDraft(id, revision, text, regenerate); await refresh() }}
       onSend={async (id, revision) => { await api.sendDraft(id, revision); await refresh() }}

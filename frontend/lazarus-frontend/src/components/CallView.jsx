@@ -12,12 +12,15 @@ const OPENER = (s) =>
  * Text-mode service call: messages go to the voice agent's session as text input,
  * and its spoken replies come back as transcripts. (Audio streaming uses the WebSocket API.)
  */
-export default function CallView({ services, serviceId, setServiceId, onChange, onError }) {
-  const [call, setCall] = useState(null)
+export default function CallView({ services, serviceId, setServiceId, onChange, onError, calls, onCallChange }) {
+  const [localCall, setLocalCall] = useState(null)
   const [text, setText] = useState('')
   const [waiting, setWaiting] = useState(false)
   const endRef = useRef(null)
   const service = services.find((s) => s.service_id === serviceId) ?? services[0]
+  const call = calls ? calls[service?.service_id] : localCall
+  const updateCall = onCallChange ?? ((_, value) => setLocalCall(value))
+  const name = service?.customer?.name ?? 'Customer'
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
@@ -25,9 +28,10 @@ export default function CallView({ services, serviceId, setServiceId, onChange, 
 
   async function say(message) {
     setWaiting(true)
-    setCall((c) => ({ ...c, transcript: [...c.transcript, { role: 'user', text: message }] }))
+    const id = service.service_id
+    updateCall(id, { ...call, transcript: [...call.transcript, { role: 'user', text: message }] })
     try {
-      setCall(await api.sayToCall(call.call_id, message))
+      updateCall(id, await api.sayToCall(call.call_id, message))
     } catch (e) {
       onError(e.message)
     } finally {
@@ -45,10 +49,7 @@ export default function CallView({ services, serviceId, setServiceId, onChange, 
           <select
             value={service?.service_id ?? ''}
             disabled={live}
-            onChange={(e) => {
-              setServiceId(e.target.value)
-              setCall(null)
-            }}
+            onChange={(e) => { setServiceId(e.target.value); setText(''); setLocalCall(null) }}
           >
             {services.map((s) => (
               <option key={s.service_id} value={s.service_id}>
@@ -62,7 +63,7 @@ export default function CallView({ services, serviceId, setServiceId, onChange, 
             variant="danger"
             onError={onError}
             onClick={async () => {
-              setCall(await api.endCall(call.call_id))
+              updateCall(service.service_id, await api.endCall(call.call_id))
               await onChange()
             }}
           >
@@ -75,15 +76,18 @@ export default function CallView({ services, serviceId, setServiceId, onChange, 
             onError={onError}
             onClick={async () => {
               const started = await api.startCall(service.service_id)
-              setCall(started)
+              updateCall(service.service_id, started)
               setText(OPENER(service))
             }}
           >
-            {call ? 'Start a new call' : 'Start call'}
+            {call ? 'Start another simulated call' : 'Start simulated call'}
           </AsyncButton>
         )}
       </div>
 
+      {service && <p role="status">
+        {name} · {live ? 'Simulated call in progress' : call?.ended ? 'Simulated call ended' : 'Ready to simulate a call'}
+      </p>}
       <div className="card chat" aria-live="polite">
         {!call && (
           <Empty>

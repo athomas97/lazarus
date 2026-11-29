@@ -8,6 +8,9 @@ from pydantic import BaseModel, Field
 from orchestrator.context import Context
 from orchestrator.models import Action, Customer, ServiceRequest, utcnow
 
+from . import message_audience as audiences
+from .sms import normalize_sms, sms_size
+
 AGENT = "staff_message_draft"
 REQUEST = re.compile(r"\b(draft|write|compose)\b.*\b(message|text|email|update)\b", re.I)
 CUSTOMER_ID = re.compile(r"\bC\d{3,}\b", re.I)
@@ -47,6 +50,8 @@ def draft_facts(ctx: Context, service_id: str) -> tuple[ServiceRequest, Customer
     customer = ctx.repos.customers.get(service.customer_id)
     if not customer or not customer.contactable:
         raise HTTPException(409, "This customer can’t be contacted.")
+    if not customer.accepts_written_messages:
+        raise HTTPException(409, "This customer prefers a phone call. Open their service record to start a call.")
     return service, customer
 
 
@@ -90,14 +95,46 @@ def service_update_text(
     return f"{intro} {update} We’ll let you know when we can confirm the next step."
 
 
+def has_sms(recommendation: dict) -> bool:
+    return recommendation.get("channel") == "sms" or any(
+        recipient["channel"] == "sms" for recipient in recommendation.get("recipients", [])
+    )
+
+
+def require_sms_fit(text: str, recommendation: dict) -> None:
+    if has_sms(recommendation):
+        used, limit = sms_size(text)
+        if used > limit:
+            raise HTTPException(422, f"Shorten the message to one SMS ({used}/{limit} units used).")
+
+
+def generated_service_message(
+    ctx: Context, service: ServiceRequest, customer: Customer, days: int | None = None, tone: str = "friendly"
+) -> str:
+    vehicle = f"{service.vehicle.make} {service.vehicle.model}"
+    if customer.contact_preference != "sms":
+        if days is not None:
+            return render_update(customer.first_name, vehicle, days, tone)
+        return service_update_text(ctx, service, customer, tone)
+    if days is not None:
+        text = render_update(customer.first_name, vehicle, days, "short")
+        if tone == "formal":
+            text = "Hello" + text.removeprefix("Hi")
+    else:
+        text = service_update_text(ctx, service, customer, "short").replace(
+            "A technician still needs to verify that it fits before we can proceed.",
+            "A technician still needs to verify fit."
+        )
+    return normalize_sms(text)
+
+
 def preview_service_draft(ctx: Context, service_id: str) -> dict[str, str]:
     service, customer = draft_facts(ctx, service_id)
-    return {"text": service_update_text(ctx, service, customer)}
+    return {"text": generated_service_message(ctx, service, customer)}
 
 
 def make_draft(ctx: Context, service_id: str, days: int | None = None, *, text: str | None = None) -> Action:
     service, customer = draft_facts(ctx, service_id)
-    vehicle = f"{service.vehicle.make} {service.vehicle.model}"
     if text is not None:
         text = text.strip()
         if not text:
@@ -105,6 +142,8 @@ def make_draft(ctx: Context, service_id: str, days: int | None = None, *, text: 
     recommendation = {"channel": customer.contact_preference}
     if days is not None:
         recommendation["eta_days"] = days
+    message = text or generated_service_message(ctx, service, customer, days)
+    require_sms_fit(message, recommendation)
     return ctx.create_action(Action(
         type="customer_update", agent=AGENT,
         entity={"service_id": service_id, "customer_id": customer.customer_id},
@@ -113,11 +152,29 @@ def make_draft(ctx: Context, service_id: str, days: int | None = None, *, text: 
             "Arrival estimate supplied by staff. Verify it before approving."
             if days is not None else "Prepared from the service record. Review the message before sending."
         ),
-        draft_message=text or (
-            render_update(customer.first_name, vehicle, days, "friendly")
-            if days is not None else service_update_text(ctx, service, customer)
-        ),
+        draft_message=message,
         draft_revision=1,
+    ))
+
+
+def make_audience_draft(
+    ctx: Context, recipients: list[audiences.Recipient], text: str, call_contacts: list[audiences.CallContact]
+) -> Action:
+    confirmed = audiences.confirm_recipients(ctx, recipients)
+    if not text.strip():
+        raise HTTPException(422, "Enter a message.")
+    calls = audiences.confirm_call_contacts(ctx, call_contacts)
+    recommendation = {
+        "recipients": [recipient.model_dump() for recipient in confirmed],
+        "call_contacts": [contact.model_dump() for contact in calls],
+    }
+    require_sms_fit(text.strip(), recommendation)
+    return ctx.create_action(Action(
+        type="customer_update", agent=AGENT,
+        entity={},
+        recommendation=recommendation,
+        reasoning_summary="Review the message and each recipient before sending.",
+        draft_message=text.strip(), draft_revision=1,
     ))
 
 
@@ -138,6 +195,8 @@ def edit_draft(ctx: Context, action: Action, text: str, *, regenerate: bool) -> 
         raise HTTPException(422, "Enter text or an edit request.")
     recommendation = dict(action.recommendation or {})
     if regenerate:
+        if "recipients" in recommendation:
+            raise HTTPException(422, "Edit this message directly to revise it.")
         service, customer = draft_facts(ctx, action.entity["service_id"])
         days = stated_eta(text)
         tone = next((tone for pattern, tone in (
@@ -146,11 +205,10 @@ def edit_draft(ctx: Context, action: Action, text: str, *, regenerate: bool) -> 
         if days is None and tone is None:
             raise HTTPException(422, "Try “make it shorter”, “more formal”, or “change ETA to 3 days”, or edit the text directly.")
         days = recommendation.get("eta_days") if days is None else days
-        if days is None:
-            text = service_update_text(ctx, service, customer, tone or "friendly")
-        else:
+        if days is not None:
             recommendation["eta_days"] = days
-            text = render_update(customer.first_name, f"{service.vehicle.make} {service.vehicle.model}", days, tone or "friendly")
+        text = generated_service_message(ctx, service, customer, days, tone or "friendly")
+    require_sms_fit(text, recommendation)
     updated = action.model_copy(update={
         "draft_message": text, "draft_revision": action.draft_revision + 1, "recommendation": recommendation,
     })
@@ -158,14 +216,23 @@ def edit_draft(ctx: Context, action: Action, text: str, *, regenerate: bool) -> 
     return updated
 
 
+def validate_delivery(ctx: Context, action: Action) -> None:
+    recommendation = action.recommendation or {}
+    require_sms_fit(action.draft_message or "", recommendation)
+    if "recipients" in recommendation:
+        audiences.confirm_recipients(ctx, [audiences.Recipient.model_validate(item) for item in recommendation["recipients"]])
+        return
+    _, customer = draft_facts(ctx, action.entity["service_id"])
+    if customer.contact_preference != recommendation.get("channel"):
+        raise HTTPException(409, "Contact preference changed. Create a new draft.")
+
+
 def simulate_send(ctx: Context, action: Action) -> Action:
     if action.status != "approved":
         raise HTTPException(409, "Approve the draft before sending.")
     if action.sent_at:
         return action
-    _, customer = draft_facts(ctx, action.entity["service_id"])
-    if customer.contact_preference != (action.recommendation or {}).get("channel"):
-        raise HTTPException(409, "Contact preference changed. Create a new draft.")
+    validate_delivery(ctx, action)
     sent = action.model_copy(update={"sent_at": utcnow()})
     ctx.repos.actions.update(sent)
     ctx.activity.record(AGENT, "event_received", f"Simulated sending {action.action_id}", entity=action.entity)

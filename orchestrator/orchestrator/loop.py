@@ -26,6 +26,7 @@ from orchestrator.tools.dealership import register_dealership_tools
 from orchestrator.tools.mcp_adapter import PartsMCP
 from orchestrator.tools.registry import ToolRegistry
 from orchestrator.workflows import lead_revival, parts_recovery, reply_tagging, secretary_call, service_call, tradein
+from orchestrator.workflows.morning_report import generate_morning_report
 
 REVIVE_PULSES: tuple[Pulse, ...] = ("flatlining", "dead")
 
@@ -45,7 +46,7 @@ class Orchestrator:
     @classmethod
     async def from_env(cls, env: Mapping[str, str] | None = None, *, fake: bool = False,
                        mcp_transport: Any = None, repos: Repos | None = None, telephony: Telephony | None = None,
-                       start_scheduler: bool | None = None) -> Orchestrator:
+                       start_scheduler: bool | None = None, demo_live_calls: bool = False) -> Orchestrator:
         """Validate config (fail fast), build backends, connect the Parts MCP server, start the worker.
 
         `env` defaults to `.env` plus the process environment. `fake=True` runs on FakeBackend.
@@ -55,7 +56,7 @@ class Orchestrator:
         """
         env = dict(env) if env is not None else load_env()
         if fake:
-            env = fake_env(env)
+            env = fake_env(env, live_calls=demo_live_calls)
         settings = load_settings(env)
         repos = repos or load_memory_repos(env=env)
         activity = ActivityLog(repos.activity)
@@ -72,7 +73,7 @@ class Orchestrator:
         await self._mcp.connect(registry)
         register_secretary_reads(registry, self.ctx)
         self.secretary = Secretary(self.ctx)
-        self.telephony = telephony or self._build_telephony(settings)
+        self.telephony = telephony or self._build_telephony(settings, read_only=demo_live_calls)
         self.scheduler = Scheduler(self)
         if start_scheduler if start_scheduler is not None else settings.telephony == "twilio":
             self.scheduler.start()
@@ -187,8 +188,20 @@ class Orchestrator:
                 return holder["call"]
 
             started = self.ctx.clock()
+            spoken = None
             try:
-                outcome = await self.telephony.run_call(emp, call_id, start)
+                announce = getattr(self.telephony, "run_announcement", None)
+                if announce and getattr(self.telephony, "read_only", False):
+                    report = await generate_morning_report(self.ctx, "E001") if emp.is_manager else None
+                    if report:
+                        summary = report.summary
+                    else:
+                        briefing = self.secretary.briefing(employee_id)
+                        summary = ". ".join(briefing["top_attention"]) or "No urgent updates."
+                    spoken = f"Hello {emp.first_name}, this is the Lazarus morning briefing. {summary} Goodbye."
+                    outcome = await announce(emp, call_id, spoken)
+                else:
+                    outcome = await self.telephony.run_call(emp, call_id, start)
             except Exception as e:
                 self.ctx.activity.record("secretary", "error", f"call {call_id} failed: {type(e).__name__}: {e}",
                                          entity={"call_id": call_id, "employee_id": employee_id})
@@ -197,7 +210,7 @@ class Orchestrator:
             if call is not None:
                 await call.end()  # idempotent; runs the post-call transcript checks
             log = CallLog(call_id=call_id, employee_id=employee_id, started_at=started, ended_at=self.ctx.clock(),
-                          outcome=outcome, transcript=list(call.transcripts) if call else [],
+                          outcome=outcome, transcript=list(call.transcripts) if call else ([("assistant", spoken)] if spoken and outcome == "completed" else []),
                           tools_used=list(call.tools_used) if call else [],
                           callbacks_created=list(call.state.callbacks_created) if call else [])
             self.ctx.repos.call_logs.add(log)
@@ -206,12 +219,12 @@ class Orchestrator:
                                      entity={"call_id": call_id, "employee_id": employee_id})
             return log
 
-    def _build_telephony(self, settings) -> Telephony:
+    def _build_telephony(self, settings, *, read_only: bool = False) -> Telephony:
         if settings.telephony == "twilio":
             from orchestrator.telephony.twilio import TwilioTelephony
 
             backend = settings.backends[settings.routes["SECRETARY_CALL"].backend]
-            return TwilioTelephony(settings, self.ctx.activity, backend_audio_format=backend.audio_format)
+            return TwilioTelephony(settings, self.ctx.activity, backend_audio_format=backend.audio_format, read_only=read_only)
         from orchestrator.telephony.simulated import SimulatedTelephony
 
         return SimulatedTelephony()

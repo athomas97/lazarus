@@ -346,15 +346,21 @@ FAKE_DEFAULTS: dict[str, str] = {
 }
 
 
-def fake_env(env: Mapping[str, str]) -> dict[str, str]:
-    """`--fake`: fill gaps with demo defaults and force every listed backend onto the fake provider.
+def fake_env(env: Mapping[str, str], *, live_calls: bool = False) -> dict[str, str]:
+    """`--fake`: fill gaps with demo defaults. Live announcements use Twilio text to speech.
 
     If no Parts MCP location is configured, spawn the local `parts` package over stdio.
     """
-    merged = {**FAKE_DEFAULTS, **env, "LAZARUS_TELEPHONY": "simulated"}  # --fake never dials
+    merged = {**FAKE_DEFAULTS, **env}
+    if not live_calls:
+        merged["LAZARUS_TELEPHONY"] = "simulated"
+    elif merged.get("LAZARUS_TELEPHONY", "").strip().lower() != "twilio":
+        raise ConfigError(["Demo live calls require LAZARUS_TELEPHONY=twilio."])
     for name in merged["LAZARUS_BACKENDS"].split(","):
-        if name.strip():
-            merged[backend_prefix(name.strip()) + "PROVIDER"] = "fake"
+        if not name.strip():
+            continue
+        prefix = backend_prefix(name.strip())
+        merged[prefix + "PROVIDER"] = "fake"
     if not merged.get("PARTS_MCP_URL") and not merged.get("PARTS_MCP_COMMAND"):
         merged["PARTS_MCP_COMMAND"] = f'"{sys.executable}" -m parts.server'
     return merged

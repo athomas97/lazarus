@@ -44,7 +44,7 @@ class PartsOrder(OrderSummary):
     status: Literal["waiting", "delayed", "arrived"]
     ordered_on: date
     part_cost: float
-    customer_contact_preference: Literal["sms", "email", "do_not_contact"]
+    customer_contact_preference: Literal["sms", "email", "phone", "do_not_contact"]
 
 
 class Fitment(BaseModel):

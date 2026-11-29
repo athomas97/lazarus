@@ -289,7 +289,7 @@ async def test_briefing_and_team_status_match_the_fixtures(sec):
     ok, b = await tools_for(sec)[0]("get_briefing", employee_id="priya")
     assert ok
     c = b["counts"]
-    assert c["leads_by_pulse"] == {"flatlining": 1, "dead": 1, "weak": 1, "healthy": 3}
+    assert c["leads_by_pulse"] == {"flatlining": 1, "dead": 1, "weak": 1, "healthy": 4}
     assert c["hot_leads"] == 1 and c["parts_orders_delayed"] == 2 and c["blocked_work_items"] == 1
     assert c["actions_waiting_for_approval"] == 4
     assert c["pending_by_type"]["trade-in alert"] == 1
@@ -628,3 +628,36 @@ async def test_call_that_ends_before_the_stream_connects_fails_fast_with_a_clear
         await tw.aclose()
     assert outcome == "failed"  # not "no_answer" after a minute
     assert any("ended before the audio stream connected" in e.summary for e in repo.since(0))
+
+
+async def test_demo_twilio_announcement_reads_briefing_and_never_opens_stream(monkeypatch):
+    from orchestrator.activity import ActivityLog
+    from orchestrator.models import Employee
+    from orchestrator.repos.memory import MemoryActivityRepo
+
+    settings = load_settings(base_env())
+    twilio = TwilioTelephony(settings, ActivityLog(MemoryActivityRepo()), backend_audio_format="pcm16",
+                             port=0, read_only=True)
+
+    async def fake_api(method, path, data=None):
+        if method == "POST" and path == "Calls":
+            port = twilio._server.sockets[0].getsockname()[1]
+            reader, writer = await asyncio.open_connection("127.0.0.1", port)
+            writer.write(b"GET /twiml?call_id=call-read HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            await writer.drain()
+            response = await reader.read()
+            writer.close()
+            assert b"<Say>Sales &amp; service.</Say><Hangup/>" in response
+            assert b"<Stream" not in response
+            return {"sid": "test-call"}
+        assert method == "GET" and path == "Calls/test-call"
+        return {"status": "completed"}
+
+    monkeypatch.setattr(twilio, "_api", fake_api)
+    employee = Employee(employee_id="demo", name="Demo Manager", role="manager", department="management",
+                        phone="+16045550100")
+    try:
+        assert await twilio.run_announcement(employee, "call-read", "Sales & service.") == "completed"
+        assert twilio._ws_server is None
+    finally:
+        await twilio.aclose()
