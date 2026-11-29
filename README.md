@@ -54,9 +54,9 @@ The API and parts reuse share one SQLite database (`DATABASE_URL=sqlite:////data
 
 ## Demo script
 
-The main page has five numbered steps, and a small guide card in the corner walks through them. **Reset demo data** (bottom of the page) reloads the fixtures.
+The main page has two tabs. **Dealership** is one page with five numbered steps in workflow order (the strip at the top jumps to each). **Parts reuse** shows the parts reuse app with its own three steps (take in a car, find a part, inbox). **Ask Clippy** (bottom right) is a pop-up chat for the employee. A guide card (bottom left) walks through the demo, and **Reset demo data** (bottom of the page) reloads the fixtures. The demo is for one employee: the general manager.
 
-1. **Today:** the morning briefing lists what needs you. Ask Clippy "Need a driver-side window regulator for a Giulia" (it asks for the year, then checks the shared database). Cars in stock and customers are under the expanders.
+1. **Today:** the morning briefing lists what needs you. Open **Ask Clippy** and ask "Need a driver-side window regulator for a Giulia" (it asks for the year, then checks the shared database). Cars in stock and customers are under the expanders.
 2. **Leads → Check all leads.**
    - Jake (L001) is *flatlining*. The agent first pitches the F-150 he asked about.
    - The guardrail catches that it's **sold**, and the agent retries with the available 2022 F-150.
@@ -66,7 +66,7 @@ The main page has five numbered steps, and a small guide card in the corner walk
    - The parts agent asks the Parts MCP server and finds donor vehicle **V008** in Calgary: **7 days sooner, $630 saved**.
    - It drafts an SMS customer update.
    - The trade-in rule fires because of the $3,400 quote.
-   - **Open parts reuse** opens the parts reuse app (trade-in intake, used-part search, dealer-to-dealer sharing).
+   - **Open parts reuse** switches to the Parts reuse tab (trade-in intake, used-part search, dealer-to-dealer sharing). It needs the parts reuse service running (both Docker stacks start it).
    - The **call simulator** expander lets staff practice a repair call by typing. The agent says it's an AI and answers using tool results only; the transcript is checked when the call ends.
 4. **Approve:** approve or reject each draft and read its guardrail checks. Nothing is sent without approval, and sending is simulated.
 5. **Phone → Demo phone call:** Clippy phones the general manager with the briefing. It is simulated unless `LAZARUS_TELEPHONY=twilio` (see [`orchestrator/README.md`](orchestrator/README.md)). The expander shows call preferences, team work, callbacks and the call log.

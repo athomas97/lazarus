@@ -345,7 +345,7 @@ body:has(.simple-app) {
 /* ---------- guide: small light card in the corner ---------- */
 .simple-app .guide {
   position: fixed;
-  right: 20px;
+  left: 20px;
   bottom: 20px;
   z-index: 10;
   width: 340px;
@@ -405,7 +405,7 @@ body:has(.simple-app) {
 
 .simple-app .guide-pill {
   position: fixed;
-  right: 20px;
+  left: 20px;
   bottom: 20px;
   z-index: 10;
   background: #fff;
@@ -419,7 +419,164 @@ body:has(.simple-app) {
   font-size: 14px;
 }
 
+/* ---------- one-page dealership view ---------- */
+.step-strip {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  gap: 4px;
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 8px 32px;
+  background: rgb(247 247 245 / 94%);
+  backdrop-filter: blur(6px);
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+}
+
+.step-strip button {
+  background: none;
+  border: 0;
+  border-radius: 8px;
+  padding: 6px 10px;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.step-strip button:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.page-section {
+  scroll-margin-top: 64px;
+  padding-bottom: 40px;
+  margin-bottom: 40px;
+  border-bottom: 1px solid var(--border);
+}
+
+.page-section:last-child {
+  border-bottom: 0;
+}
+
+.page-section > h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 22px;
+  font-weight: 600;
+  margin: 0 0 20px;
+  letter-spacing: -0.01em;
+}
+
+.page-section > h2 .num {
+  width: 26px;
+  height: 26px;
+  font-size: 14px;
+  background: var(--accent);
+  color: #fff;
+}
+
+.simple-app [id^='leads-'],
+.simple-app [id^='service-'],
+.simple-app [id^='approvals-'] {
+  scroll-margin-top: 80px;
+}
+
+/* ---------- parts reuse tab ---------- */
+.parts-view {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 0 16px;
+}
+
+.parts-frame {
+  display: block;
+  width: 100%;
+  height: calc(100vh - 150px);
+  min-height: 560px;
+  border: 0;
+  background: var(--bg);
+}
+
+.parts-frame-note {
+  text-align: center;
+  padding: 8px 0 24px;
+}
+
+.parts-frame-note a {
+  color: var(--accent);
+}
+
+/* ---------- pop-up chat ---------- */
+.chat-fab {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 20;
+  background: var(--accent);
+  color: #fff;
+  border: 0;
+  border-radius: 999px;
+  padding: 12px 20px;
+  font: inherit;
+  font-weight: 600;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
+  cursor: pointer;
+}
+
+.chat-popup {
+  position: fixed;
+  right: 20px;
+  bottom: 80px;
+  z-index: 20;
+  width: 400px;
+  max-width: calc(100% - 40px);
+  max-height: calc(100vh - 120px);
+  overflow: auto;
+  border-radius: 14px;
+  box-shadow: 0 20px 60px rgb(0 0 0 / 20%);
+  background: var(--surface);
+}
+
+.chat-popup .parts-chat {
+  margin: 0;
+  border: 0;
+  padding-top: 18px;
+}
+
+.chat-popup .parts-chat-messages {
+  max-height: 46vh;
+  overflow: auto;
+}
+
+.chat-popup-close {
+  position: absolute;
+  right: 10px;
+  top: 10px;
+  z-index: 1;
+  background: none;
+  border: 0;
+  font-size: 16px;
+  color: var(--text-2);
+  cursor: pointer;
+  padding: 6px;
+}
+
 @media (max-width: 640px) {
+  .step-strip {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+
+  .simple-app .guide {
+    bottom: 80px;
+  }
+
   .simple-header,
   .simple-tabs,
   .simple-main,

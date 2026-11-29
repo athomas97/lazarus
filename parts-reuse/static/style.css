@@ -155,3 +155,7 @@ input.price.ok { border-color: var(--accent); }
   .al-stats { grid-template-columns: 1fr; } .al-car img { height: 150px; }
 }
 .muted.small { font-size: 13px; margin: 4px 0 8px; }
+
+/* Embedded in the main Lazarus page (?embed=1): the page around it shows the brand. */
+.embed header .brand, .embed header .tagline { display: none; }
+.embed header { padding-top: 12px; padding-bottom: 4px; justify-content: flex-end; }

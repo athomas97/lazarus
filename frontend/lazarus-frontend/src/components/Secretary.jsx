@@ -125,7 +125,7 @@ export default function Secretary({ tick, telephony, onError }) {
         </ul>
       )}
 
-      <h2 className="sec-title">Call log</h2>
+      <h2 className="sec-title" id="secretary-call-log">Call log</h2>
       {logs.length === 0 ? (
         <Empty>No calls yet. Press “Call … now”.</Empty>
       ) : (

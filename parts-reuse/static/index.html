@@ -5,6 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lazarus Parts Reuse</title>
 <link rel="stylesheet" href="/static/style.css">
+<script>
+  // ?embed=1: shown inside the main Lazarus page, which already has the brand header.
+  if (new URLSearchParams(location.search).get("embed") === "1") document.documentElement.classList.add("embed");
+</script>
 </head>
 <body>
 <header>

@@ -5,10 +5,10 @@ import { api } from './api.js'
 import CallView from './components/CallView.jsx'
 import DemoCallButton from './components/DemoCallButton.jsx'
 import MorningBriefing from './components/MorningBriefing.jsx'
-import PartsChat from './components/PartsChat.jsx'
 import Secretary from './components/Secretary.jsx'
 import { ApprovalsView, ServiceView } from './components/Views.jsx'
 import { AsyncButton, Pill } from './components/common.jsx'
+import ChatPopup from './components/simple/ChatPopup.jsx'
 import Guide from './components/simple/Guide.jsx'
 import LeadList from './components/simple/LeadList.jsx'
 import { isAtRisk } from './components/simple/leadRules.js'
@@ -16,15 +16,16 @@ import { CustomerTable, StockTable } from './components/simple/Records.jsx'
 
 const POLL_MS = 1000
 
-// The parts reuse app runs as its own service (compose.demo: :8090, compose.dev: :8002).
+// The parts reuse app runs as its own service (compose.demo: :8090, compose.dev: :8002) and is shown in the
+// Parts reuse tab. ?embed=1 hides its own brand header.
 const PARTS_REUSE_URL =
   import.meta.env.VITE_PARTS_REUSE_URL || `${window.location.protocol}//${window.location.hostname}:8090`
 
-// Record links from the morning briefing use the API's names; map them to the numbered steps.
-const BRIEFING_TAB = { approvals: 'approve', service: 'repairs', leads: 'leads' }
+// Record links from the morning briefing use the API's names; map them to the sections of the page.
+const BRIEFING_SECTION = { approvals: 'approve', service: 'repairs', leads: 'leads' }
 
 function App() {
-  const [tab, setTab] = useState('today')
+  const [view, setView] = useState('dealership')
   const [health, setHealth] = useState(null)
   const [config, setConfig] = useState(null)
   const [actions, setActions] = useState([])
@@ -35,7 +36,8 @@ function App() {
   const [error, setError] = useState(null)
   const [callServiceId, setCallServiceId] = useState(null)
   const [demoRevision, setDemoRevision] = useState(0)
-  const [briefingTarget, setBriefingTarget] = useState(null)
+  const [approvalsKey, setApprovalsKey] = useState(0)
+  const [approvalFilter, setApprovalFilter] = useState(undefined)
   const [activityTick, setActivityTick] = useState(0)
   const lastId = useRef(0)
 
@@ -47,6 +49,7 @@ function App() {
     setLeads(l)
     setServices(s)
     setInventoryList(i)
+    return a
   }, [])
 
   const loadStatus = useCallback(async () => {
@@ -55,7 +58,7 @@ function App() {
     setConfig(c)
   }, [])
 
-  // Poll the activity log; when something new happens, refresh the data views too.
+  // Poll the activity log; when something new happens, refresh the data too.
   // The first tick (and the first after an outage) also loads status and data.
   useEffect(() => {
     let stopped = false
@@ -92,37 +95,49 @@ function App() {
   const stuck = services.filter((s) => s.status === 'waiting_on_parts').length
   const needsYou = pending + atRisk + stuck
 
-  const steps = [
+  const sections = [
     { id: 'today', label: 'Today' },
     { id: 'leads', label: 'Leads', count: atRisk },
-    { id: 'repairs', label: 'Repairs & parts', count: stuck },
+    { id: 'repairs', label: 'Repairs', count: stuck },
     { id: 'approve', label: 'Approve', count: pending },
     { id: 'phone', label: 'Phone' },
   ]
 
   const onChange = useCallback(() => refresh().catch((e) => setError(e.message)), [refresh])
 
+  // Scroll to a section (or a record inside it) on the one-page dealership view.
+  const go = useCallback((target, recordId) => {
+    if (target === 'parts') {
+      setView('parts')
+      return
+    }
+    setView('dealership')
+    requestAnimationFrame(() => {
+      const record = recordId && document.getElementById(recordId)
+      const el = record || document.getElementById(`section-${target}`)
+      el?.scrollIntoView({ behavior: 'smooth', block: record ? 'center' : 'start' })
+      record?.focus({ preventScroll: true })
+    })
+  }, [])
+
   function openRecord(apiTab, id) {
-    const target = BRIEFING_TAB[apiTab] ?? apiTab
-    setTab(target)
-    setBriefingTarget((t) => ({ tab: apiTab, id, revision: (t?.revision ?? 0) + 1 }))
+    if (apiTab === 'approvals') {
+      setApprovalFilter(actions.find((a) => a.action_id === id)?.status)
+      setApprovalsKey((k) => k + 1)
+    }
+    go(BRIEFING_SECTION[apiTab] ?? apiTab, `${apiTab}-${id}`)
   }
 
   async function reviewDraft(id) {
     try {
-      await refresh()
-      openRecord('approvals', id)
+      const list = await refresh()
+      setApprovalFilter(list.find((a) => a.action_id === id)?.status)
+      setApprovalsKey((k) => k + 1)
+      go('approve', `approvals-${id}`)
     } catch (e) {
       setError(e.message)
     }
   }
-
-  useEffect(() => {
-    if (!briefingTarget) return
-    const record = document.getElementById(`${briefingTarget.tab}-${briefingTarget.id}`)
-    record?.focus({ preventScroll: true })
-    record?.scrollIntoView({ block: 'nearest' })
-  }, [briefingTarget, tab])
 
   async function resetDemo() {
     await api.reset()
@@ -147,20 +162,26 @@ function App() {
         </div>
       </header>
 
-      <nav className="simple-tabs" aria-label="Steps">
-        {steps.map((s, i) => (
-          <button
-            key={s.id}
-            id={`tab-${s.id}`}
-            type="button"
-            className={tab === s.id ? 'active' : ''}
-            aria-current={tab === s.id ? 'page' : undefined}
-            onClick={() => setTab(s.id)}
-          >
-            <span className="num">{i + 1}</span> {s.label}
-            {s.count > 0 && <span className="badge">{s.count}</span>}
-          </button>
-        ))}
+      <nav className="simple-tabs" aria-label="Pages">
+        <button
+          type="button"
+          id="view-dealership"
+          className={view === 'dealership' ? 'active' : ''}
+          aria-current={view === 'dealership' ? 'page' : undefined}
+          onClick={() => setView('dealership')}
+        >
+          Dealership
+          {needsYou > 0 && <span className="badge">{needsYou}</span>}
+        </button>
+        <button
+          type="button"
+          id="view-parts"
+          className={view === 'parts' ? 'active' : ''}
+          aria-current={view === 'parts' ? 'page' : undefined}
+          onClick={() => setView('parts')}
+        >
+          Parts reuse
+        </button>
       </nav>
 
       {error && (
@@ -172,12 +193,21 @@ function App() {
         </div>
       )}
 
-      <main className="simple-main">
-        {tab === 'today' && (
-          <section key={demoRevision}>
-            <h1>Good morning. Here is what needs you.</h1>
+      {/* ---------------- Dealership: everything on one page, in workflow order ---------------- */}
+      <div hidden={view !== 'dealership'}>
+        <nav className="step-strip" aria-label="Jump to a step">
+          {sections.map((s, i) => (
+            <button key={s.id} type="button" id={`tab-${s.id}`} onClick={() => go(s.id)}>
+              <span className="num">{i + 1}</span> {s.label}
+              {s.count > 0 && <span className="badge">{s.count}</span>}
+            </button>
+          ))}
+        </nav>
+
+        <main className="simple-main">
+          <section id="section-today" className="page-section" key={demoRevision}>
+            <h2><span className="num">1</span> Good morning. Here is what needs you.</h2>
             <MorningBriefing leads={leads} onNavigate={openRecord} />
-            <PartsChat onReview={reviewDraft} />
             <details className="more">
               <summary>Cars in stock ({inventoryList.length})</summary>
               <StockTable inventory={inventoryList} />
@@ -187,11 +217,9 @@ function App() {
               <CustomerTable leads={leads} services={services} />
             </details>
           </section>
-        )}
 
-        {tab === 'leads' && (
-          <section>
-            <h1>Leads going cold. Win them back.</h1>
+          <section id="section-leads" className="page-section">
+            <h2><span className="num">2</span> Leads going cold. Win them back.</h2>
             <div className="hero">
               <AsyncButton
                 variant="primary"
@@ -207,18 +235,18 @@ function App() {
             </div>
             <LeadList leads={leads} inventory={inventory} onChange={onChange} onError={setError} />
           </section>
-        )}
 
-        {tab === 'repairs' && (
-          <section>
-            <h1>A repair is waiting on a part. Find a faster one.</h1>
+          <section id="section-repairs" className="page-section">
+            <h2><span className="num">3</span> A repair is waiting on a part. Find a faster one.</h2>
             <ServiceView
               services={services}
               onChange={onChange}
               onError={setError}
               onCall={(id) => {
                 setCallServiceId(id)
-                document.getElementById('call-simulator')?.setAttribute('open', '')
+                const sim = document.getElementById('call-simulator')
+                sim?.setAttribute('open', '')
+                sim?.scrollIntoView({ behavior: 'smooth', block: 'start' })
               }}
             />
             <div className="card simple-callout">
@@ -226,9 +254,9 @@ function App() {
                 <h3>Reuse parts from trade-ins</h3>
                 <p className="sub">Take in a trade-in, find a used part before buying new, and share parts with other dealerships.</p>
               </div>
-              <a className="btn btn-primary" href={PARTS_REUSE_URL} target="_blank" rel="noreferrer">
+              <button type="button" className="btn btn-primary" onClick={() => go('parts')}>
                 Open parts reuse
-              </a>
+              </button>
             </div>
             <details className="more" id="call-simulator">
               <summary>Call simulator (practice a repair call by typing)</summary>
@@ -241,68 +269,79 @@ function App() {
               />
             </details>
           </section>
-        )}
 
-        {tab === 'approve' && (
-          <section>
-            <h1>Nothing goes out until you approve it.</h1>
+          <section id="section-approve" className="page-section">
+            <h2><span className="num">4</span> Nothing goes out until you approve it.</h2>
             <ApprovalsView
-              key={briefingTarget?.revision}
-              initialFilter={
-                briefingTarget?.tab === 'approvals'
-                  ? actions.find((a) => a.action_id === briefingTarget.id)?.status
-                  : undefined
-              }
+              key={approvalsKey}
+              initialFilter={approvalFilter}
               actions={actions}
               inventory={inventory}
               onChange={onChange}
               onError={setError}
             />
           </section>
-        )}
 
-        {tab === 'phone' && (
-          <section>
-            <h1>Clippy calls your staff with their briefing.</h1>
+          <section id="section-phone" className="page-section">
+            <h2><span className="num">5</span> Clippy calls you with your briefing.</h2>
             <div className="hero">
               <DemoCallButton
                 telephony={config?.telephony}
                 onError={setError}
-                onOpenCalls={() => document.getElementById('call-details')?.setAttribute('open', '')}
+                onOpenCalls={() => {
+                  const details = document.getElementById('call-details')
+                  details?.setAttribute('open', '')
+                  document.getElementById('secretary-call-log')?.scrollIntoView({ behavior: 'smooth' })
+                }}
               />
             </div>
             <details className="more" id="call-details">
-              <summary>Who gets called, when, and every call so far</summary>
+              <summary>When Clippy calls, what it says, and every call so far</summary>
               <Secretary tick={activityTick} telephony={config?.telephony} onError={setError} />
             </details>
           </section>
-        )}
-      </main>
+        </main>
 
-      <footer className="simple-footer">
-        {health && (
-          <>
-            <Pill tone={health.fake ? 'warn' : 'good'} title="AI backends">
-              {health.fake ? 'Demo AI (no keys)' : 'Live AI'}
-            </Pill>{' '}
-            <Pill tone={health.parts_mcp_connected ? 'good' : 'alert'}>
-              Parts data {health.parts_mcp_connected ? 'connected' : 'offline'}
-            </Pill>
-            {config && (
-              <span className="small muted" title="Backends and their routes">
-                {' '}
-                {config.backends.map((b) => `${b.name} (${b.kind})`).join(' · ')}
-              </span>
-            )}
-            {' · '}
-          </>
-        )}
-        <AsyncButton variant="ghost" onError={setError} title="Reload fixtures and clear actions and activity" onClick={resetDemo}>
-          Reset demo data
-        </AsyncButton>
-      </footer>
+        <footer className="simple-footer">
+          {health && (
+            <>
+              <Pill tone={health.fake ? 'warn' : 'good'} title="AI backends">
+                {health.fake ? 'Demo AI (no keys)' : 'Live AI'}
+              </Pill>{' '}
+              <Pill tone={health.parts_mcp_connected ? 'good' : 'alert'}>
+                Parts data {health.parts_mcp_connected ? 'connected' : 'offline'}
+              </Pill>
+              {config && (
+                <span className="small muted" title="Backends and their routes">
+                  {' '}
+                  {config.backends.map((b) => `${b.name} (${b.kind})`).join(' · ')}
+                </span>
+              )}
+              {' · '}
+            </>
+          )}
+          <AsyncButton variant="ghost" onError={setError} title="Reload fixtures and clear actions and activity" onClick={resetDemo}>
+            Reset demo data
+          </AsyncButton>
+        </footer>
+      </div>
 
-      <Guide onGo={setTab} />
+      {/* ---------------- Parts reuse: its own app with its three steps ---------------- */}
+      <div hidden={view !== 'parts'} className="parts-view">
+        <iframe
+          title="Parts reuse"
+          className="parts-frame"
+          src={`${PARTS_REUSE_URL}/?embed=1`}
+          loading="lazy"
+        />
+        <p className="small muted parts-frame-note">
+          Not loading? Start the parts reuse service, or <a href={PARTS_REUSE_URL} target="_blank" rel="noreferrer">open it in a new window</a>.
+        </p>
+      </div>
+
+      {/* Parts reuse has its own tour, so the dealership guide steps aside there. */}
+      {view === 'dealership' && <Guide onGo={go} />}
+      <ChatPopup onReview={reviewDraft} />
     </div>
   )
 }
