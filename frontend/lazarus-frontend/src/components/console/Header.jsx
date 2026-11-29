@@ -1,6 +1,6 @@
 import { TABS } from '../../mock/demoData.js'
 
-export default function Header({ tab, onTab, onReset }) {
+export default function Header({ tab, onTab, onReset, tabs = TABS, demo = true, children }) {
   return (
     <header className="lz-header">
       <div className="lz-brand">
@@ -15,27 +15,29 @@ export default function Header({ tab, onTab, onReset }) {
             strokeLinejoin="round"
           />
         </svg>
-        <div className="lz-wordmark">LAZARUS</div>
-        <div className="lz-muted lz-small">Life support for dealerships · demo data</div>
+        <h1 className="lz-wordmark">LAZARUS</h1>
+        <div className="lz-muted lz-small">Life support for dealerships{demo && ' · demo data'}</div>
       </div>
 
       <nav className="lz-tabs" aria-label="Views">
-        {TABS.map((t) => (
+        {tabs.map((t) => (
           <button
             key={t.id}
+            id={`tab-${t.id}`}
             type="button"
             className={`lz-tab${tab === t.id ? ' is-active' : ''}`}
             aria-current={tab === t.id ? 'page' : undefined}
             onClick={() => onTab(t.id)}
           >
             {t.label}
+            {t.count > 0 && <span className="count">{t.count}</span>}
           </button>
         ))}
       </nav>
 
-      <button type="button" className="lz-btn lz-btn-outline" onClick={onReset}>
+      {children ?? <button type="button" className="lz-btn lz-btn-outline" onClick={onReset}>
         Reset demo
-      </button>
+      </button>}
     </header>
   )
 }

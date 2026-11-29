@@ -50,8 +50,16 @@ export function ApprovalsView({ actions, inventory, onChange, onError }) {
               action={a}
               inventory={inventory}
               onError={onError}
-              onApprove={async (id) => {
-                await api.approve(id)
+              onApprove={async (id, revision) => {
+                await api.approve(id, revision)
+                await onChange()
+              }}
+              onEdit={async (id, revision, text, regenerate) => {
+                await api.editDraft(id, revision, text, regenerate)
+                await onChange()
+              }}
+              onSend={async (id, revision) => {
+                await api.sendDraft(id, revision)
                 await onChange()
               }}
               onReject={async (id, reason) => {
@@ -93,11 +101,12 @@ function ReplyBox({ lead, onChange, onError }) {
 
 export function LeadsView({ leads, inventory, onChange, onError }) {
   return (
-    <section>
-      <div className="toolbar">
-        <p className="muted">
-          Pulse is computed in plain code from days since last contact. Flatlining and dead leads are revived.
-        </p>
+    <section className="lz-card lz-section" aria-labelledby="lead-pulse-title">
+      <div className="lz-section-head">
+        <div>
+          <h2 id="lead-pulse-title" className="lz-h2">Lead pulse</h2>
+          <p className="small muted">Lead health by time since last contact</p>
+        </div>
         <AsyncButton
           variant="primary"
           onError={onError}
@@ -127,7 +136,7 @@ export function LeadsView({ leads, inventory, onChange, onError }) {
               const v = inventory[l.interested_vehicle_id]
               const canRevive = ['flatlining', 'dead'].includes(l.pulse)
               return (
-                <tr key={l.lead_id}>
+                <tr key={l.lead_id} id={`leads-${l.lead_id}`} tabIndex={-1}>
                   <td className="mono">{l.lead_id}</td>
                   <td>
                     <div>{l.customer?.name}</div>
@@ -182,7 +191,7 @@ export function ServiceView({ services, onChange, onError, onCall }) {
   return (
     <section className="stack">
       {services.map((s) => (
-        <article key={s.service_id} className="card service">
+        <article key={s.service_id} id={`service-${s.service_id}`} tabIndex={-1} className="card service">
           <header className="action-head">
             <div className="action-title">
               <span className="mono action-id">{s.service_id}</span>

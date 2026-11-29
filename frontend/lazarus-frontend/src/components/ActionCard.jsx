@@ -82,8 +82,9 @@ function Recommendation({ action, inventory }) {
       return (
         <div className="rec">
           <p className="rec-line">
-            Send by <strong>{r.channel}</strong> · goes with{' '}
-            <span className="mono">{r.related_action_id}</span>
+            Send by <strong>{r.channel}</strong>{r.related_action_id && (
+              <> · goes with <span className="mono">{r.related_action_id}</span></>
+            )}
           </p>
         </div>
       )
@@ -118,12 +119,15 @@ function GuardrailReport({ report }) {
   )
 }
 
-export default function ActionCard({ action, inventory, onApprove, onReject, onError }) {
+export default function ActionCard({ action, inventory, onApprove, onReject, onEdit, onSend, onError }) {
   const [rejecting, setRejecting] = useState(false)
   const [reason, setReason] = useState('')
+  const [editMode, setEditMode] = useState(null)
+  const [draftText, setDraftText] = useState('')
   const pending = action.status === 'pending_approval'
+  const staffDraft = action.agent === 'staff_message_draft'
   return (
-    <article className={`card action action-${action.type}`}>
+    <article id={`approvals-${action.action_id}`} tabIndex={-1} className={`card action action-${action.type}`}>
       <header className="action-head">
         <div className="action-title">
           <span className="mono action-id">{action.action_id}</span>
@@ -149,7 +153,28 @@ export default function ActionCard({ action, inventory, onApprove, onReject, onE
 
       {action.decision_reason && <p className="muted small">Reason: {action.decision_reason}</p>}
 
-      {pending && (
+      {pending && editMode && (
+        <div className="stack">
+          <textarea
+            aria-label={editMode === 'rewrite' ? 'Requested revisions' : 'Customer message'}
+            placeholder={editMode === 'rewrite' ? 'Example: make it shorter or change ETA to 3 days' : undefined}
+            rows={4}
+            maxLength={1000}
+            value={draftText}
+            onChange={(event) => setDraftText(event.target.value)}
+          />
+          <footer className="action-foot">
+            <AsyncButton variant="primary" onError={onError} disabled={!draftText.trim()} onClick={async () => {
+              await onEdit(action.action_id, action.draft_revision, draftText.trim(), editMode === 'rewrite')
+              setEditMode(null)
+            }}>
+              {editMode === 'rewrite' ? 'Revise draft' : 'Save edits'}
+            </AsyncButton>
+            <button className="btn btn-ghost" onClick={() => setEditMode(null)}>Cancel</button>
+          </footer>
+        </div>
+      )}
+      {pending && !editMode && (
         <footer className="action-foot">
           {rejecting ? (
             <form
@@ -178,14 +203,33 @@ export default function ActionCard({ action, inventory, onApprove, onReject, onE
             </form>
           ) : (
             <>
-              <AsyncButton variant="primary" onError={onError} onClick={() => onApprove(action.action_id)}>
+              <AsyncButton variant="primary" onError={onError} onClick={() => onApprove(action.action_id, action.draft_revision)}>
                 Approve
               </AsyncButton>
+              {staffDraft && (
+                <>
+                  <button className="btn btn-ghost" onClick={() => { setDraftText(action.draft_message); setEditMode('direct') }}>
+                    Edit message
+                  </button>
+                  <button className="btn btn-ghost" onClick={() => { setDraftText(''); setEditMode('rewrite') }}>
+                    Ask for edits
+                  </button>
+                </>
+              )}
               <button className="btn btn-ghost" onClick={() => setRejecting(true)}>
                 Reject…
               </button>
               <span className="muted small">Sending is simulated.</span>
             </>
+          )}
+        </footer>
+      )}
+      {staffDraft && action.status === 'approved' && (
+        <footer className="action-foot">
+          {action.sent_at ? <Pill tone="good">Sent (simulated)</Pill> : (
+            <AsyncButton variant="primary" onError={onError} onClick={() => onSend(action.action_id, action.draft_revision)}>
+              Send (simulated)
+            </AsyncButton>
           )}
         </footer>
       )}

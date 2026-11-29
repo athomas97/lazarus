@@ -28,6 +28,8 @@ export const api = {
   lead: (id) => get(`/leads/${id}`),
   services: () => get('/service-requests'),
   inventory: () => get('/inventory'),
+  morningReport: (employeeId) => get(`/employees/${encodeURIComponent(employeeId)}/morning-report`),
+  askParts: (question, context) => post('/parts/ask', { question, context }),
 
   // `wait=true`: resolve after the workflow (and follow-up events) finish.
   scanLeads: () => post('/leads/scan?wait=true'),
@@ -36,7 +38,10 @@ export const api = {
   partsDelayed: (serviceId) => post(`/service-requests/${serviceId}/delayed?wait=true`),
 
   actions: (status) => get(`/actions${status ? `?status=${status}` : ''}`),
-  approve: (id) => post(`/actions/${id}/approve`),
+  approve: (id, revision) => post(`/actions/${id}/approve`, revision ? { revision } : undefined),
+  editDraft: (id, revision, text, regenerate) =>
+    request('PATCH', `/actions/${id}/draft?regenerate=${regenerate}`, { revision, text }),
+  sendDraft: (id, revision) => post(`/actions/${id}/send`, { revision }),
   reject: (id, reason) => post(`/actions/${id}/reject`, { reason }),
 
   activity: (since) => get(`/activity?since=${since}`),
