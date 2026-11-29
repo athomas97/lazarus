@@ -4,7 +4,7 @@ import { createTheme, defaultVariantColorsResolver } from '@mantine/core'
 export const THEME_KEY = 'lazarus-appearance'
 
 export const APPEARANCES = {
-  vaultdrive: { label: 'VaultDrive', scheme: 'dark', accent: '#F5D247', hover: '#FFE176', ink: '#17140B' },
+  vaultdrive: { label: 'Yellow', scheme: 'dark', accent: '#F5D247', hover: '#FFE176', ink: '#17140B' },
   graphite: { label: 'Graphite', scheme: 'dark', accent: '#5EEAD4', hover: '#89F8E8', ink: '#0B2422' },
   daylight: { label: 'Daylight', scheme: 'light', accent: '#155E75', hover: '#104B60', ink: '#FFFFFF' },
 }
@@ -12,9 +12,9 @@ export const APPEARANCES = {
 export function savedAppearance() {
   try {
     const value = localStorage.getItem(THEME_KEY)
-    return Object.hasOwn(APPEARANCES, value) ? value : 'vaultdrive'
+    return Object.hasOwn(APPEARANCES, value) ? value : 'graphite'
   } catch {
-    return 'vaultdrive'
+    return 'graphite'
   }
 }
 
