@@ -1,0 +1,9 @@
+.env
+data/*.db
+data/*.db-*
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+*.zip
+.DS_Store
