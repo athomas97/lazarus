@@ -3,6 +3,13 @@ import { api } from '../api.js'
 
 const DEMO_MANAGER_ID = 'E001'
 
+const PULSE_STATES = ['Healthy', 'Weak', 'Flatlining', 'Dead']
+const PRIORITY_LINKS = {
+  Approvals: ['approvals', 'Review approval'],
+  Service: ['service', 'View repair'],
+  Leads: ['leads', 'View lead'],
+}
+
 function BriefingMetrics({ report }) {
   return (
     <dl className="morning-briefing-metrics">
@@ -13,7 +20,70 @@ function BriefingMetrics({ report }) {
   )
 }
 
-export default function MorningBriefing() {
+function DealershipPulse({ leads }) {
+  if (!leads.length) return null
+
+  let start = 0
+  const segments = PULSE_STATES.map((label, index) => {
+    const count = leads.filter(({ pulse }) => pulse === label.toLowerCase()).length
+    const end = start + count / leads.length * 100
+    const segment = { label, count, color: `var(--briefing-pulse-${index})`, start, end }
+    start = end
+    return segment
+  })
+  const gradient = segments
+    .map(({ color, start, end }) => `${color} ${start}% ${end}%`)
+    .join(', ')
+
+  return (
+    <section className="briefing-pulse" aria-labelledby="briefing-pulse-heading">
+      <h3 id="briefing-pulse-heading">Dealership pulse</h3>
+      <div className="briefing-pulse-content">
+        <div className="briefing-pulse-chart" style={{ backgroundImage: `conic-gradient(${gradient})` }}>
+          <span><strong>{leads.length}</strong>Leads</span>
+        </div>
+        <dl>
+          {segments.map(({ label, count, color }) => (
+            <div key={label} style={{ '--pulse-color': color }}>
+              <dt>{label}</dt><dd>{count}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+    </section>
+  )
+}
+
+function AttentionList({ items, onNavigate }) {
+  return (
+    <section className="briefing-attention" aria-labelledby="briefing-attention-heading">
+      <h3 id="briefing-attention-heading">Today’s priorities</h3>
+      {items.length ? (
+        <ol>
+          {items.map(({ category, record_id, title, detail }) => {
+            const [tab, label] = PRIORITY_LINKS[category]
+            return (
+              <li key={`${category}-${record_id}`}>
+                <div>
+                  <span className="briefing-attention-category" data-category={category}>{category}</span>
+                  <strong>{title}</strong>
+                  <p className="small muted">{detail}</p>
+                </div>
+                <button className="btn btn-secondary" onClick={() => onNavigate(tab, record_id)} aria-label={`${label} ${record_id}`}>
+                  {label} <span aria-hidden="true">↗</span>
+                </button>
+              </li>
+            )
+          })}
+        </ol>
+      ) : (
+        <p className="small muted">Nothing needs attention right now.</p>
+      )}
+    </section>
+  )
+}
+
+export default function MorningBriefing({ leads, onNavigate }) {
   const dialog = useRef(null)
   const requestInProgress = useRef(false)
   const [minimized, setMinimized] = useState(false)
@@ -38,6 +108,14 @@ export default function MorningBriefing() {
 
   useEffect(() => { void refreshBriefing() }, [refreshBriefing])
 
+  const priorities = report?.attention_items ?? []
+  const firstPriority = priorities[0]
+
+  function openBriefing() {
+    dialog.current.showModal()
+    void refreshBriefing()
+  }
+
   return (
     <>
       <section className="card briefing-preview" aria-labelledby="briefing-preview-heading">
@@ -57,7 +135,9 @@ export default function MorningBriefing() {
             {report && (
               <>
                 <BriefingMetrics report={report} />
-                <p className="briefing-excerpt">{report.summary}</p>
+                <p className="briefing-excerpt">
+                  {firstPriority ? <><strong>{firstPriority.title}.</strong> {firstPriority.detail}</> : report.summary}
+                </p>
               </>
             )}
             {!report && <p className="muted">{error || 'Loading briefing…'}</p>}
@@ -65,7 +145,7 @@ export default function MorningBriefing() {
               className="briefing-open"
               aria-haspopup="dialog"
               aria-controls="morning-briefing"
-              onClick={() => dialog.current.showModal()}
+              onClick={openBriefing}
             >
               Open full briefing <span aria-hidden="true">↗</span>
             </button>
@@ -74,8 +154,11 @@ export default function MorningBriefing() {
       </section>
       <dialog ref={dialog} id="morning-briefing" className="morning-briefing" aria-labelledby="morning-briefing-heading">
         <header className="morning-briefing-header">
-          <h2 id="morning-briefing-heading">{report?.headline ?? 'Morning briefing'}</h2>
-          <button className="btn btn-ghost" onClick={() => dialog.current.close()} aria-label="Close briefing">
+          <div>
+            <p className="briefing-kicker">Morning briefing</p>
+            <h2 id="morning-briefing-heading">{report?.headline ?? 'Your dealership this morning'}</h2>
+          </div>
+          <button className="btn briefing-close" onClick={() => dialog.current.close()} aria-label="Close briefing">
             ✕
           </button>
         </header>
@@ -84,7 +167,13 @@ export default function MorningBriefing() {
           {report && (
             <>
               <BriefingMetrics report={report} />
-              <p className="morning-briefing-summary">{report.summary}</p>
+              {report.attention_items ? (
+                <AttentionList items={priorities} onNavigate={(tab, id) => {
+                  dialog.current.close()
+                  onNavigate(tab, id)
+                }} />
+              ) : <p>{report.summary}</p>}
+              <DealershipPulse leads={leads} />
             </>
           )}
           {error && <p className="muted" role="status">{error}</p>}

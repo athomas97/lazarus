@@ -9,6 +9,7 @@ import asyncio
 import itertools
 import json
 import os
+import sqlite3
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -24,6 +25,8 @@ from orchestrator.models import Action, ActivityEvent, Event, EventType, utcnow
 from orchestrator.workflows.lead_revival import compute_pulse
 from orchestrator.workflows.morning_report import MorningReport, generate_morning_report
 from orchestrator.workflows.service_call import VoiceCall
+from .parts_chat import ChatContext, PartsAnswer, PartsChatAnswer, PartsSearch, answer_parts_question, search_parts
+from . import customer_drafts as drafts
 
 OrchestratorFactory = Callable[[], Awaitable[Orchestrator]]
 
@@ -59,6 +62,10 @@ class CallIn(BaseModel):
 
 class CallMessageIn(BaseModel):
     text: str = Field(min_length=1)
+
+class PartsQuestionIn(BaseModel):
+    question: str = Field(min_length=1, max_length=300)
+    context: ChatContext | None = None
 
 
 # ---------------------------------------------------------------- live state
@@ -213,12 +220,65 @@ def create_app(factory: OrchestratorFactory | None = None, *, fake: bool = False
     async def inventory():
         return [v.model_dump(mode="json") for v in orch().ctx.repos.inventory.list()]
 
+    @app.get("/api/parts")
+    def parts_lookup(filters: PartsSearch = Query()) -> PartsAnswer:
+        if not state.fake:
+            raise HTTPException(404, "Demo parts lookup unavailable")
+        try:
+            return search_parts(filters)
+        except sqlite3.Error:
+            raise HTTPException(503, "Parts inventory is unavailable") from None
+
+    @app.post("/api/parts/ask")
+    async def ask_parts(body: PartsQuestionIn) -> PartsChatAnswer:
+        if not state.fake:
+            raise HTTPException(404, "Demo parts chat unavailable")
+        question = body.question.strip()
+        context = body.context or ChatContext()
+        reference = drafts.SERVICE_ID.search(question)
+        service_id = reference[0].upper() if reference else context.service_id
+        days = drafts.stated_eta(question)
+        if drafts.REQUEST.search(question) or (
+            context.drafting_update and (reference or days is not None)
+        ):
+            days = days if days is not None else context.draft_eta_days
+            next_context = context.model_copy(update={
+                "service_id": service_id, "drafting_update": True, "draft_eta_days": days,
+            })
+            if service_id is None or days is None:
+                question_needed = (
+                    "What’s the service request ID (for example, S102)?" if service_id is None
+                    else "What arrival estimate should I include?"
+                )
+                return PartsChatAnswer(status="clarify", answer=question_needed, context=next_context, interpreted_by="catalog")
+            try:
+                action = drafts.make_draft(orch().ctx, service_id, days)
+            except HTTPException as exc:
+                return PartsChatAnswer(status="clarify", answer=exc.detail, context=next_context, interpreted_by="catalog")
+            return PartsChatAnswer(
+                status="available", answer=f"{action.draft_message}\n\nDraft {action.action_id} is ready for review.",
+                action_id=action.action_id, interpreted_by="catalog",
+                context=next_context.model_copy(update={"drafting_update": False, "draft_eta_days": None}),
+            )
+        key = os.environ.get("OPENROUTER_API_KEY") if env_flag("LAZARUS_PARTS_LIVE_AI") else None
+        try:
+            answer = await answer_parts_question(question, context, key=key, desk=orch().ctx)
+            if reference and orch().ctx.repos.services.get(service_id):
+                answer.context.service_id = service_id
+            return answer
+        except sqlite3.Error:
+            raise HTTPException(503, "Parts inventory is unavailable") from None
+
     @app.get("/api/employees/{employee_id}/morning-report")
     async def morning_report(employee_id: str) -> MorningReport:
         # The seeded employee ID is for the demo, not an authentication credential.
         if not state.fake:
             raise HTTPException(404, "Demo report unavailable")
-        report = generate_morning_report(orch().ctx, employee_id)
+        report = await generate_morning_report(
+            orch().ctx,
+            employee_id,
+            openrouter_api_key=os.environ.get("OPENROUTER_API_KEY") if env_flag("LAZARUS_REPORT_LIVE_AI") else None,
+        )
         if report is None:
             raise HTTPException(404, "Unknown demo employee")
         return report
@@ -271,8 +331,28 @@ def create_app(factory: OrchestratorFactory | None = None, *, fake: bool = False
             raise HTTPException(409, str(e)) from None
 
     @app.post("/api/actions/{action_id}/approve")
-    async def approve(action_id: str):
+    async def approve(action_id: str, body: drafts.DraftDecision | None = None):
+        action = orch().ctx.repos.actions.get(action_id)
+        if action and action.agent == drafts.AGENT:
+            if not state.fake:
+                raise HTTPException(404, "Demo customer drafts unavailable.")
+            drafts.get_draft(orch().ctx, action_id, body.revision if body else None)
+            drafts.draft_facts(orch().ctx, action.entity["service_id"])
         return await decide(orch().approve, action_id)
+
+    @app.patch("/api/actions/{action_id}/draft")
+    async def edit_customer_draft(action_id: str, body: drafts.DraftChange, regenerate: bool = False) -> Action:
+        if not state.fake:
+            raise HTTPException(404, "Demo customer drafts unavailable.")
+        ctx = orch().ctx
+        return drafts.edit_draft(ctx, drafts.get_draft(ctx, action_id, body.revision), body.text, regenerate=regenerate)
+
+    @app.post("/api/actions/{action_id}/send")
+    async def send_customer_draft(action_id: str, body: drafts.DraftDecision) -> Action:
+        if not state.fake:
+            raise HTTPException(404, "Demo customer drafts unavailable.")
+        ctx = orch().ctx
+        return drafts.simulate_send(ctx, drafts.get_draft(ctx, action_id, body.revision))
 
     @app.post("/api/actions/{action_id}/reject")
     async def reject(action_id: str, body: RejectIn):

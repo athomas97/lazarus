@@ -1,27 +1,30 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import './App.css'
+import './ConsoleDemo.css'
 import { api } from './api.js'
-import ActivityFeed from './components/ActivityFeed.jsx'
 import CallView from './components/CallView.jsx'
 import MorningBriefing from './components/MorningBriefing.jsx'
+import PartsChat from './components/PartsChat.jsx'
 import { ApprovalsView, LeadsView, ServiceView } from './components/Views.jsx'
 import { AsyncButton, Pill } from './components/common.jsx'
+import Dashboard from './components/console/Dashboard.jsx'
+import Header from './components/console/Header.jsx'
 
 const POLL_MS = 1000
 
 function App() {
-  const [tab, setTab] = useState('approvals')
+  const [tab, setTab] = useState('leads')
   const [health, setHealth] = useState(null)
   const [config, setConfig] = useState(null)
   const [actions, setActions] = useState([])
   const [leads, setLeads] = useState([])
   const [services, setServices] = useState([])
   const [inventoryList, setInventoryList] = useState([])
-  const [activity, setActivity] = useState([])
   const [connected, setConnected] = useState(true)
   const [error, setError] = useState(null)
   const [callServiceId, setCallServiceId] = useState(null)
   const [demoRevision, setDemoRevision] = useState(0)
+  const [briefingTarget, setBriefingTarget] = useState(null)
   const lastId = useRef(0)
 
   const inventory = useMemo(() => Object.fromEntries(inventoryList.map((v) => [v.vehicle_id, v])), [inventoryList])
@@ -56,7 +59,6 @@ function App() {
         const events = await api.activity(lastId.current)
         if (events.length) {
           lastId.current = events.at(-1).id
-          setActivity((prev) => [...prev, ...events].slice(-400))
           await refresh()
         }
       } catch {
@@ -73,60 +75,67 @@ function App() {
   }, [refresh, loadStatus])
 
   const pending = actions.filter((a) => a.status === 'pending_approval').length
+  const atRisk = leads.filter(({ pulse, customer }) =>
+    ['flatlining', 'dead'].includes(pulse) && customer && !customer.opted_out && customer.contact_preference !== 'do_not_contact'
+  )
   const tabs = [
-    ['approvals', 'Approvals', pending],
-    ['leads', 'Leads', null],
-    ['service', 'Service', null],
-    ['call', 'Service call', null],
+    { id: 'leads', label: 'Lead pulse' },
+    { id: 'service', label: 'Service bay' },
+    { id: 'dashboard', label: 'Dashboard' },
+    { id: 'approvals', label: 'Approvals', count: pending },
+    { id: 'call', label: 'Service call' },
+  ]
+  const stats = [
+    { label: 'Leads at risk', value: atRisk.length },
+    { label: 'Repairs waiting on parts', value: services.filter((service) => service.status === 'waiting_on_parts').length },
+    { label: 'Pending approvals', value: pending },
   ]
 
   const onChange = useCallback(() => refresh().catch((e) => setError(e.message)), [refresh])
 
+  useEffect(() => {
+    if (!briefingTarget) return
+    const record = document.getElementById(`${briefingTarget.tab}-${briefingTarget.id}`)
+    const destination = record ?? document.getElementById(`tab-${briefingTarget.tab}`)
+    destination?.focus({ preventScroll: true })
+    destination?.scrollIntoView({ block: 'nearest' })
+  }, [briefingTarget])
+
   return (
-    <div className="app">
-      <header className="topbar">
-        <div className="brand">
-          <svg viewBox="0 0 32 32" className="logo" aria-hidden="true">
-            <path d="M2 17h7l3-8 5 15 4-11 2 4h7" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-          <div>
-            <h1>Lazarus</h1>
-            <p className="tagline">Reviving the deals your dealership forgot</p>
-          </div>
-        </div>
-        <div className="status">
-          {!connected && <Pill tone="alert">API unreachable</Pill>}
-          {health && (
-            <>
-              <Pill tone={health.fake ? 'warn' : 'good'} title="AI backends">
-                {health.fake ? 'Fake AI backends' : 'Live AI backends'}
-              </Pill>
-              <Pill tone={health.parts_mcp_connected ? 'good' : 'alert'}>
-                Parts MCP {health.parts_mcp_connected ? 'connected' : 'offline'}
-              </Pill>
-            </>
-          )}
-          {config && (
-            <span className="backends small muted" title="Backends and their routes">
-              {config.backends.map((b) => `${b.name} (${b.kind})`).join(' · ')}
-            </span>
-          )}
-          <AsyncButton
-            variant="ghost"
-            onError={setError}
-            title="Reload fixtures and clear actions and activity"
-            onClick={async () => {
-              await api.reset()
-              lastId.current = 0
-              setActivity([])
-              setDemoRevision((revision) => revision + 1)
-              await Promise.all([refresh(), loadStatus()])
-            }}
-          >
-            Reset demo
-          </AsyncButton>
-        </div>
-      </header>
+    <div className="lz-app live-console">
+      <Header tab={tab} onTab={setTab} tabs={tabs} demo={health?.fake ?? false}>
+        <AsyncButton
+          variant="secondary"
+          onError={setError}
+          title="Reload fixtures and clear actions and activity"
+          onClick={async () => {
+            await api.reset()
+            lastId.current = 0
+            setDemoRevision((revision) => revision + 1)
+            await Promise.all([refresh(), loadStatus()])
+          }}
+        >
+          Reset demo
+        </AsyncButton>
+      </Header>
+      <div className="status">
+        {!connected && <Pill tone="alert">API unreachable</Pill>}
+        {health && (
+          <>
+            <Pill tone={health.fake ? 'warn' : 'good'} title="AI backends">
+              {health.fake ? 'Fake AI backends' : 'Live AI backends'}
+            </Pill>
+            <Pill tone={health.parts_mcp_connected ? 'good' : 'alert'}>
+              Parts MCP {health.parts_mcp_connected ? 'connected' : 'offline'}
+            </Pill>
+          </>
+        )}
+        {config && (
+          <span className="backends small muted" title="Backends and their routes">
+            {config.backends.map((b) => `${b.name} (${b.kind})`).join(' · ')}
+          </span>
+        )}
+      </div>
 
       {error && (
         <div className="banner" role="alert">
@@ -137,26 +146,13 @@ function App() {
         </div>
       )}
 
-      <div className="layout">
-        <main className="main">
-          <nav className="tabs" role="tablist">
-            {tabs.map(([key, label, count]) => (
-              <button
-                key={key}
-                role="tab"
-                aria-selected={tab === key}
-                className={tab === key ? 'active' : ''}
-                onClick={() => setTab(key)}
-              >
-                {label}
-                {count ? <span className="count">{count}</span> : null}
-              </button>
-            ))}
-          </nav>
+      <div className={health?.fake ? 'layout' : 'layout layout-wide'}>
+        <main className="console-workspace">
           {tab === 'approvals' && (
-            <ApprovalsView actions={actions} inventory={inventory} onChange={onChange} onError={setError} />
+            <ApprovalsView key={briefingTarget?.revision} actions={actions} inventory={inventory} onChange={onChange} onError={setError} />
           )}
           {tab === 'leads' && <LeadsView leads={leads} inventory={inventory} onChange={onChange} onError={setError} />}
+          {tab === 'dashboard' && <Dashboard stats={stats} />}
           {tab === 'service' && (
             <ServiceView
               services={services}
@@ -178,10 +174,15 @@ function App() {
             />
           )}
         </main>
-        <div className="dashboard-sidebar">
-          {health?.fake && <MorningBriefing key={demoRevision} />}
-          <ActivityFeed events={activity} connected={connected} />
-        </div>
+        {health?.fake && (
+          <div className="dashboard-sidebar" key={demoRevision}>
+            <MorningBriefing leads={leads} onNavigate={(targetTab, id) => {
+              setTab(targetTab)
+              setBriefingTarget((target) => ({ tab: targetTab, id, revision: (target?.revision ?? 0) + 1 }))
+            }} />
+            <PartsChat onReview={() => { setTab('approvals'); void onChange() }} />
+          </div>
+        )}
       </div>
     </div>
   )

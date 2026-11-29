@@ -117,6 +117,8 @@ class Action(BaseModel):
     status: ActionStatus = "pending_approval"
     recommendation: dict[str, Any] | None = None
     draft_message: str | None = None
+    draft_revision: int = 0
+    sent_at: datetime | None = None
     guardrail_report: list[GuardrailAttempt] = Field(default_factory=list)
     reasoning_summary: str = ""
     requires_human_review: bool = True

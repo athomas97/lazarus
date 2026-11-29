@@ -24,8 +24,16 @@ COPY backend/ backend/
 WORKDIR /app/backend
 EXPOSE 8000
 
+# Seed a fresh demo database inside the build, separate from any local database.
+FROM base AS demo-data
+COPY parts-reuse/app/ /app/parts-reuse/app/
+COPY parts-reuse/data/snapshot.json /app/parts-reuse/data/snapshot.json
+RUN uv pip install --system -r requirements.txt "httpx>=0.27" && python seeds.py \
+    && PYTHONPATH=/app/parts-reuse OFFLINE_MODE=1 python -c "from contextlib import closing; from app.db import connect, init; exec('with closing(connect()) as db: init(db)')"
+
 # ---------------------------------------------------------------- dev
 FROM base AS dev
+COPY --from=demo-data /app/backend/lazarus.db /app/backend/lazarus.db
 RUN uv sync --frozen
 ENV LAZARUS_ENV_FILE=/app/orchestrator/.env WATCHFILES_FORCE_POLLING=true
 CMD ["uvicorn", "lazarus_api.app:app_from_env", "--factory", "--host", "0.0.0.0", "--port", "8000", \
@@ -33,6 +41,7 @@ CMD ["uvicorn", "lazarus_api.app:app_from_env", "--factory", "--host", "0.0.0.0"
 
 # ---------------------------------------------------------------- demo
 FROM base AS demo
+COPY --from=demo-data /app/backend/lazarus.db /app/backend/lazarus.db
 RUN uv sync --frozen --no-dev
 COPY --from=frontend-build /web/dist /app/frontend
 ENV LAZARUS_FRONTEND_DIST=/app/frontend LAZARUS_ENV_FILE=/app/orchestrator/.env

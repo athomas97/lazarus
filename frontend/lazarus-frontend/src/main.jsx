@@ -4,11 +4,11 @@ import './index.css'
 import App from './App.jsx'
 
 const ConsoleDemo = lazy(() => import('./ConsoleDemo.jsx'))
-const useConsoleDemo = new URLSearchParams(window.location.search).get('demo') === 'console'
+const useMockDemo = new URLSearchParams(window.location.search).get('demo') === 'mock'
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
-    {useConsoleDemo ? (
+    {useMockDemo ? (
       <Suspense fallback={<p>Loading console demo…</p>}>
         <ConsoleDemo />
       </Suspense>

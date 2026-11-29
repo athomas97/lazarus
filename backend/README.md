@@ -29,6 +29,8 @@ uv run pytest
 | `POST /api/reset` | Rebuild the orchestrator: fresh fixtures, no actions, empty activity |
 | `GET /api/leads` · `GET /api/leads/{id}` | Leads with computed pulse, customer and history |
 | `GET /api/service-requests` · `GET /api/inventory` | Fixture data views |
+| `GET /api/parts?part=WR-GIULIA-DRV` | Read-only lookup by part number or name, with optional year, make and model |
+| `POST /api/parts/ask` `{"question":"Do we have a window regulator for a 2018 Alfa Romeo Giulia?"}` | Interpret a question and return an answer from the same inventory |
 | `POST /api/events` | Submit any orchestrator `Event` `{type, payload}` |
 | `POST /api/leads/scan` | Compute every lead's pulse and emit `lead.pulse_changed` events |
 | `POST /api/leads/{id}/revive` | Emit `lead.pulse_changed` for one lead |
@@ -62,3 +64,4 @@ Connecting a microphone or phone line to this socket is up to the client.
 
 - **One orchestrator per process:** state is in memory, so run a single worker.
 - **Real database later:** pass real repositories to `Orchestrator.from_env(repos=...)` in `default_factory`. Nothing else changes.
+- **Parts chat:** The demo Docker images contain the database branch's seeded inventory. For a local API process, set `LAZARUS_DATABASE_PATH` to an existing SQLite inventory file if it lives outside `backend/lazarus.db`. The lookup opens it read-only. Set `LAZARUS_PARTS_LIVE_AI=1` and supply `OPENROUTER_API_KEY` to use `nvidia/nemotron-3.5-lightning:free` for question interpretation. The chat returns a `context` object containing the resolved search filters. Send it back with the next question to keep context across turns. Catalog lookup is available without a key and when the provider fails.

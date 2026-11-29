@@ -6,9 +6,9 @@ import Header from './components/console/Header.jsx'
 import LeadPulse from './components/console/LeadPulse.jsx'
 import ServiceBay from './components/console/ServiceBay.jsx'
 import { useDemo } from './hooks/useDemo.js'
+import { getStats } from './mock/demoData.js'
 
-// Lazarus Console: frontend-only demo running on mock data (src/mock/demoData.js).
-// The API-wired dashboard remains the default entry point in App.jsx.
+// The original design demo is available separately from the API-backed Console.
 function App() {
   const demo = useDemo()
 
@@ -21,7 +21,7 @@ function App() {
         <main className="lz-main">
           {demo.tab === 'pulse' && <LeadPulse j={demo.j} onRevive={demo.reviveJake} onApprove={demo.approveJake} />}
           {demo.tab === 'service' && <ServiceBay m={demo.m} onFindParts={demo.findParts} onUseDonor={demo.reserveDonor} />}
-          {demo.tab === 'dash' && <Dashboard j={demo.j} m={demo.m} />}
+          {demo.tab === 'dash' && <Dashboard stats={getStats(demo.j, demo.m)} />}
         </main>
         <AgentActivity log={demo.log} />
       </div>
