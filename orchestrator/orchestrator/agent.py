@@ -12,6 +12,7 @@ from pydantic import BaseModel, ValidationError
 
 from orchestrator.backends.base import BackendError, BackendKindError, ChatResult, ToolSpec
 from orchestrator.context import Context
+from orchestrator.tools.registry import ToolRegistry
 
 PROMPTS_DIR = Path(__file__).resolve().parent / "prompts"
 
@@ -57,9 +58,10 @@ def summarize_result(name: str, ok: bool, result: Any) -> str:
 
 
 async def execute_tool(ctx: Context, *, agent: str, name: str, args: dict | None, allowed: list[str],
-                       entity: dict[str, str], backend: str | None = None) -> tuple[bool, Any]:
+                       entity: dict[str, str], backend: str | None = None,
+                       registry: ToolRegistry | None = None) -> tuple[bool, Any]:
     t0 = time.perf_counter()
-    ok, result = await ctx.registry.call(name, args, allowed=allowed)
+    ok, result = await (registry or ctx.registry).call(name, args, allowed=allowed)
     ctx.activity.record(agent, "tool_call", f"{name}({summarize_args(args)}) → {summarize_result(name, ok, result)}",
                         entity=entity, backend=backend, duration_ms=int((time.perf_counter() - t0) * 1000))
     return ok, result

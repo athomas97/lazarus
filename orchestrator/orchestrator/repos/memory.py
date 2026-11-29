@@ -6,7 +6,12 @@ import json
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from orchestrator.models import Action, ActivityEvent, Customer, Lead, Message, ServiceRequest, Vehicle, utcnow
+from collections.abc import Mapping
+
+from orchestrator.models import (
+    Action, ActivityEvent, Callback, CallLog, CallPreference, Customer, Employee, Lead, Message, ServiceRequest,
+    Vehicle, WorkItem, utcnow,
+)
 from orchestrator.repos.interfaces import Repos
 
 FIXTURES_DIR = Path(__file__).resolve().parent.parent / "fixtures"
@@ -110,6 +115,71 @@ class MemoryActivityRepo:
         return [e for e in self._events if e.id > event_id]
 
 
+class MemoryEmployeeRepo:
+    def __init__(self, employees: list[Employee]):
+        self._employees = {e.employee_id: e for e in employees}
+
+    def get(self, employee_id):
+        return self._employees.get(employee_id)
+
+    def list(self):
+        return list(self._employees.values())
+
+
+class MemoryPreferenceRepo:
+    def __init__(self, prefs: list[CallPreference]):
+        self._prefs = {p.employee_id: p for p in prefs}
+
+    def get(self, employee_id):
+        return self._prefs.get(employee_id)
+
+    def list(self):
+        return list(self._prefs.values())
+
+    def save(self, pref):
+        self._prefs[pref.employee_id] = pref
+
+
+class MemoryCallbackRepo:
+    def __init__(self):
+        self._items: dict[str, Callback] = {}
+
+    def add(self, callback):
+        callback = callback.model_copy(update={"callback_id": f"CB{len(self._items) + 1:03d}"})
+        self._items[callback.callback_id] = callback
+        return callback
+
+    def get(self, callback_id):
+        return self._items.get(callback_id)
+
+    def list(self, employee_id=None, status=None):
+        return sorted((c for c in self._items.values()
+                       if (employee_id is None or c.assigned_to == employee_id) and (status is None or c.status == status)),
+                      key=lambda c: c.scheduled_for)
+
+    def update(self, callback):
+        self._items[callback.callback_id] = callback
+
+
+class MemoryWorkItemRepo:
+    def __init__(self, items: list[WorkItem]):
+        self._items = items
+
+    def list(self, department=None):
+        return [w for w in self._items if department is None or w.department == department]
+
+
+class MemoryCallLogRepo:
+    def __init__(self):
+        self._logs: list[CallLog] = []
+
+    def add(self, log):
+        self._logs.append(log)
+
+    def list(self, employee_id=None):
+        return [l for l in self._logs if employee_id is None or l.employee_id == employee_id]
+
+
 def _load(name: str, fixtures_dir: Path) -> list[dict]:
     with open(fixtures_dir / name, encoding="utf-8") as f:
         doc = json.load(f)
@@ -118,7 +188,8 @@ def _load(name: str, fixtures_dir: Path) -> list[dict]:
     return doc["records"]
 
 
-def load_memory_repos(fixtures_dir: Path = FIXTURES_DIR, now: datetime | None = None) -> Repos:
+def load_memory_repos(fixtures_dir: Path = FIXTURES_DIR, now: datetime | None = None,
+                      env: Mapping[str, str] | None = None) -> Repos:
     """Fixtures use relative dates (`*_days_ago`) so pulses stay the same whenever the demo runs."""
     now = now or utcnow()
     ago = lambda days: now - timedelta(days=days)  # noqa: E731
@@ -130,6 +201,22 @@ def load_memory_repos(fixtures_dir: Path = FIXTURES_DIR, now: datetime | None = 
         history.setdefault(r["lead_id"], []).append(
             Message(ts=ago(r["days_ago"]), direction=r["direction"], channel=r["channel"], text=r["text"])
         )
+    # Phone numbers never live in fixtures: demo numbers come from the environment.
+    env = env or {}
+    phone_vars = {"priya": "DEMO_MANAGER_PHONE", "sam": "DEMO_SALES_PHONE", "dana": "DEMO_SERVICE_PHONE"}
+    employees = [Employee(**r, phone=env.get(phone_vars.get(r["employee_id"], "")) or None)
+                 for r in _load("employees.json", fixtures_dir)]
+    if env.get("DEMO_MINIMAL") == "1":
+        employees = [e for e in employees if e.is_manager]
+    keep = {e.employee_id for e in employees}
+    prefs = []
+    for r in _load("call_preferences.json", fixtures_dir):
+        consent = r.pop("consent", False)
+        if r["employee_id"] in keep:
+            prefs.append(CallPreference(**r, consent_recorded_at=now if consent else None))
+    work = [WorkItem(**{k: v for k, v in r.items() if k != "updated_days_ago"},
+                     updated_at=ago(r.get("updated_days_ago", 1)))
+            for r in _load("work_items.json", fixtures_dir) if r["owner"] in keep]
     return Repos(
         leads=MemoryLeadRepo(leads, history),
         customers=MemoryCustomerRepo([Customer(**r) for r in _load("customers.json", fixtures_dir)]),
@@ -137,4 +224,9 @@ def load_memory_repos(fixtures_dir: Path = FIXTURES_DIR, now: datetime | None = 
         services=MemoryServiceRepo([ServiceRequest(**r) for r in _load("service_requests.json", fixtures_dir)]),
         actions=MemoryActionRepo(),
         activity=MemoryActivityRepo(),
+        employees=MemoryEmployeeRepo(employees),
+        preferences=MemoryPreferenceRepo(prefs),
+        callbacks=MemoryCallbackRepo(),
+        work_items=MemoryWorkItemRepo(work),
+        call_logs=MemoryCallLogRepo(),
     )

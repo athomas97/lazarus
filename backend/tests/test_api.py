@@ -118,3 +118,28 @@ def test_voice_websocket(client):
             ended = ws.receive_json()
     assert transcripts[0]["role"] == "user" and transcripts[1]["role"] == "assistant"
     assert ended["actions"][0]["type"] == "parts_recovery"
+
+
+def test_secretary_endpoints(client):
+    emps = {e["employee_id"]: e for e in client.get("/api/employees").json()}
+    assert set(emps) == {"priya", "sam", "dana"}
+    assert "phone" not in emps["priya"] and emps["priya"]["preference"]["enabled"] is True
+    assert client.get("/api/team-status?department=parts").json()["blocked"][0]["work_id"] == "W005"
+    assert client.get("/api/employees/priya/briefing").json()["counts"]["blocked_work_items"] == 1
+    assert client.get("/api/employees/nobody/briefing").status_code == 404
+    assert client.get("/api/config").json()["telephony"]["mode"] == "simulated"
+
+    # Preferences: validated; enabling needs recorded consent.
+    assert client.put("/api/employees/sam/call-preference", json={"enabled": True}).status_code == 422
+    ok = client.put("/api/employees/sam/call-preference", json={"slot": "evening", "enabled": True, "consent": True})
+    assert ok.status_code == 200 and ok.json()["time"] == "17:30" and ok.json()["consent_recorded_at"]
+    assert client.put("/api/employees/sam/call-preference", json={"time": "25:00"}).status_code == 422
+
+    # A simulated briefing call is logged with its transcript.
+    assert client.post("/api/employees/dana/call-now").status_code == 403  # Dana never opted in
+    r = client.post("/api/employees/priya/call-now?wait=true")
+    assert r.status_code == 202 and r.json()["telephony"] == "simulated"
+    [log] = client.get("/api/call-logs?employee_id=priya").json()
+    assert log["outcome"] == "simulated" and log["employee_name"] == "Priya Shah"
+    assert "Lazarus" in log["transcript"][0]["text"]
+    assert client.get("/api/callbacks").json() == []

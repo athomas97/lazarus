@@ -56,7 +56,7 @@ class ChatResult:
         return msg
 
 
-VoiceEventType = Literal["audio", "transcript", "tool_call", "turn_end", "error"]
+VoiceEventType = Literal["audio", "transcript", "tool_call", "turn_end", "speech_started", "error"]
 
 
 @dataclass

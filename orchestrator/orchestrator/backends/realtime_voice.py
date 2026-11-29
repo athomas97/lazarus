@@ -10,6 +10,7 @@ Protocol (openai SDK 3.x, GA Realtime events):
   server -> response.function_call_arguments.done            -> VoiceEvent(tool_call)
   client -> conversation.item.create {function_call_output} ... then response.create once all calls are answered
   server -> response.done (no function calls)                 -> VoiceEvent(turn_end)
+  server -> input_audio_buffer.speech_started                 -> VoiceEvent(speech_started)
   server -> error                                              -> VoiceEvent(error)
 """
 
@@ -133,6 +134,8 @@ class RealtimeVoiceSession:
                     self._pending_calls.add(ev.call_id)
                     self._response_had_calls = True
                     yield VoiceEvent("tool_call", call_id=ev.call_id, name=ev.name, arguments=parse_arguments(ev.arguments))
+                elif etype == "input_audio_buffer.speech_started":
+                    yield VoiceEvent("speech_started")  # the caller started talking: used for barge-in
                 elif etype == "response.done":
                     if self._response_had_calls:
                         self._response_done = True

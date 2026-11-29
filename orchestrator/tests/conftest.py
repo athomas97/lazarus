@@ -36,6 +36,7 @@ def base_env(**overrides: str) -> dict[str, str]:
         "LAZARUS_ROUTE_TONE_CHECK": "fast",
         "LAZARUS_ROUTE_REPLY_TAG": "fast",
         "LAZARUS_ROUTE_SERVICE_CALL": "voice",
+        "LAZARUS_ROUTE_SECRETARY_CALL": "voice",
         # Nothing listens here; tests that need the Parts server pass it in-memory instead.
         "PARTS_MCP_URL": "http://127.0.0.1:9/mcp",
         "LAZARUS_AGENT_MAX_STEPS": "6",

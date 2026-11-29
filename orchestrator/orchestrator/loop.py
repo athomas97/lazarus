@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping
+import uuid
 from datetime import datetime
 from typing import Any
 
@@ -11,13 +12,20 @@ from orchestrator.activity import ActivityLog
 from orchestrator.backends.router import BackendRouter
 from orchestrator.config import fake_env, load_env, load_settings
 from orchestrator.context import Context
-from orchestrator.models import Action, ActivityEvent, Event, Pulse, utcnow
+from orchestrator.models import (
+    Action, ActivityEvent, Callback, CallLog, CallPreference, Event, Pulse, utcnow,
+)
 from orchestrator.repos.interfaces import Repos
 from orchestrator.repos.memory import load_memory_repos
+from orchestrator.scheduler import Scheduler
+from orchestrator.secretary import Secretary
+from orchestrator.telephony.base import Telephony
+from orchestrator.timeutil import is_quiet, tz_of
+from orchestrator.tools.secretary import register_secretary_reads
 from orchestrator.tools.dealership import register_dealership_tools
 from orchestrator.tools.mcp_adapter import PartsMCP
 from orchestrator.tools.registry import ToolRegistry
-from orchestrator.workflows import lead_revival, parts_recovery, reply_tagging, service_call, tradein
+from orchestrator.workflows import lead_revival, parts_recovery, reply_tagging, secretary_call, service_call, tradein
 
 REVIVE_PULSES: tuple[Pulse, ...] = ("flatlining", "dead")
 
@@ -30,20 +38,26 @@ class Orchestrator:
         self._tasks: set[asyncio.Task] = set()
         self._worker: asyncio.Task | None = None
         self._last_pulse: dict[str, Pulse] = {}
+        self.telephony: Telephony
+        self.secretary: Secretary
+        self.scheduler: Scheduler
 
     @classmethod
     async def from_env(cls, env: Mapping[str, str] | None = None, *, fake: bool = False,
-                       mcp_transport: Any = None, repos: Repos | None = None) -> Orchestrator:
+                       mcp_transport: Any = None, repos: Repos | None = None, telephony: Telephony | None = None,
+                       start_scheduler: bool | None = None) -> Orchestrator:
         """Validate config (fail fast), build backends, connect the Parts MCP server, start the worker.
 
         `env` defaults to `.env` plus the process environment. `fake=True` runs on FakeBackend.
         `mcp_transport` overrides PARTS_MCP_URL/COMMAND (tests pass the server object for an in-memory link).
+        `telephony` overrides LAZARUS_TELEPHONY. The scheduler starts by default only with real telephony; pass
+        `start_scheduler=True` to force it.
         """
         env = dict(env) if env is not None else load_env()
         if fake:
             env = fake_env(env)
         settings = load_settings(env)
-        repos = repos or load_memory_repos()
+        repos = repos or load_memory_repos(env=env)
         activity = ActivityLog(repos.activity)
 
         def on_fallback(route: str, frm: str, to: str, reason: str) -> None:
@@ -56,6 +70,12 @@ class Orchestrator:
                            registry=registry, repos=repos, activity=activity, emit=self.submit)
         self._mcp = PartsMCP(settings, activity, transport=mcp_transport)
         await self._mcp.connect(registry)
+        register_secretary_reads(registry, self.ctx)
+        self.secretary = Secretary(self.ctx)
+        self.telephony = telephony or self._build_telephony(settings)
+        self.scheduler = Scheduler(self)
+        if start_scheduler if start_scheduler is not None else settings.telephony == "twilio":
+            self.scheduler.start()
         self._worker = asyncio.create_task(self._work())
         return self
 
@@ -90,7 +110,7 @@ class Orchestrator:
         """Compute every lead's pulse in plain code and submit lead.pulse_changed for each change."""
         pulses = {}
         for lead in self.ctx.repos.leads.list():
-            pulse = lead_revival.compute_pulse(lead.last_contacted_at, self.ctx.settings, now or utcnow())
+            pulse = lead_revival.compute_pulse(lead.last_contacted_at, self.ctx.settings, now or self.ctx.clock())
             pulses[lead.lead_id] = pulse
             if self._last_pulse.get(lead.lead_id) != pulse:
                 self._last_pulse[lead.lead_id] = pulse
@@ -98,6 +118,8 @@ class Orchestrator:
         return pulses
 
     async def shutdown(self) -> None:
+        await self.scheduler.stop()
+        await self.telephony.aclose()
         if self._worker:
             self._worker.cancel()
         for t in list(self._tasks):
@@ -105,6 +127,94 @@ class Orchestrator:
         await asyncio.gather(*([self._worker] if self._worker else []), *self._tasks, return_exceptions=True)
         await self._mcp.close()
         await self.ctx.router.aclose()
+
+    # ---------------------------------------------------------- secretary: preferences, callbacks, calls
+    def get_call_preference(self, employee_id: str) -> CallPreference:
+        return self.secretary.get_preference(employee_id)
+
+    async def set_call_preference(self, employee_id: str, **changes: Any) -> CallPreference:
+        """slot, time, days, enabled, topics, consent=True (records consent). Raises SecretaryError on invalid input."""
+        return self.secretary.update_preference(employee_id, **changes)
+
+    def list_callbacks(self, employee_id: str | None = None, status: str | None = None) -> list[Callback]:
+        return self.ctx.repos.callbacks.list(employee_id, status)
+
+    def list_call_logs(self, employee_id: str | None = None) -> list[CallLog]:
+        return self.ctx.repos.call_logs.list(employee_id)
+
+    def team_status(self, department: str | None = None) -> dict[str, Any]:
+        """The same data the secretary reads aloud, for the dashboard."""
+        return self.secretary.work_status(department)
+
+    async def trigger_call_now(self, employee_id: str, *, wait: bool = False) -> str:
+        """Place a briefing call right now and return its call_id. `wait=True` also waits for the call to finish."""
+        self._check_callable(employee_id, check_quiet=self.telephony.name != "simulated")
+        call_id = f"call-{uuid.uuid4().hex[:16]}"
+        task = asyncio.create_task(self.run_call(employee_id, "briefing call you asked for", call_id=call_id))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        if wait:
+            await task
+        return call_id
+
+    def _check_callable(self, employee_id: str, *, check_quiet: bool) -> None:
+        """Rules that hold for every call: the person exists, has opted in, and it is not quiet hours."""
+        emp = self.ctx.repos.employees.get(employee_id)
+        if emp is None:
+            raise KeyError(f"Unknown employee_id '{employee_id}'")
+        pref = self.ctx.repos.preferences.get(employee_id)
+        if pref is None or pref.consent_recorded_at is None:
+            raise PermissionError(f"{emp.first_name} has not opted in to calls (no recorded consent)")
+        s = self.ctx.settings
+        if check_quiet and is_quiet(self.ctx.clock(), tz_of(emp.timezone), s.quiet_hours_start, s.quiet_hours_end):
+            raise PermissionError(f"Quiet hours ({s.quiet_hours_start} to {s.quiet_hours_end}): not calling {emp.first_name}")
+
+    async def run_call(self, employee_id: str, reason: str, *, call_id: str | None = None) -> CallLog | None:
+        """One call, start to finish, always ending in a CallLog. None if this employee is already on a call."""
+        self._check_callable(employee_id, check_quiet=False)  # quiet hours are the scheduler's and trigger's job
+        emp = self.ctx.repos.employees.get(employee_id)
+        lock = self.ctx.lock(f"employee:{employee_id}")
+        if lock.locked():
+            self.ctx.activity.record("scheduler", "guardrail", f"{employee_id} is already on a call; not calling again",
+                                     entity={"employee_id": employee_id})
+            return None
+        async with lock:
+            call_id = call_id or f"call-{uuid.uuid4().hex[:16]}"
+            holder: dict[str, secretary_call.SecretaryCall] = {}
+
+            async def start() -> secretary_call.SecretaryCall:
+                holder["call"] = await secretary_call.start_secretary_call(self.ctx, emp, call_id, reason)
+                return holder["call"]
+
+            started = self.ctx.clock()
+            try:
+                outcome = await self.telephony.run_call(emp, call_id, start)
+            except Exception as e:
+                self.ctx.activity.record("secretary", "error", f"call {call_id} failed: {type(e).__name__}: {e}",
+                                         entity={"call_id": call_id, "employee_id": employee_id})
+                outcome = "failed"
+            call = holder.get("call")
+            if call is not None:
+                await call.end()  # idempotent; runs the post-call transcript checks
+            log = CallLog(call_id=call_id, employee_id=employee_id, started_at=started, ended_at=self.ctx.clock(),
+                          outcome=outcome, transcript=list(call.transcripts) if call else [],
+                          tools_used=list(call.tools_used) if call else [],
+                          callbacks_created=list(call.state.callbacks_created) if call else [])
+            self.ctx.repos.call_logs.add(log)
+            self.ctx.activity.record("secretary", "voice_session",
+                                     f"call {call_id} to {emp.first_name} {outcome}; {len(log.callbacks_created)} callbacks created",
+                                     entity={"call_id": call_id, "employee_id": employee_id})
+            return log
+
+    def _build_telephony(self, settings) -> Telephony:
+        if settings.telephony == "twilio":
+            from orchestrator.telephony.twilio import TwilioTelephony
+
+            backend = settings.backends[settings.routes["SECRETARY_CALL"].backend]
+            return TwilioTelephony(settings, self.ctx.activity, backend_audio_format=backend.audio_format)
+        from orchestrator.telephony.simulated import SimulatedTelephony
+
+        return SimulatedTelephony()
 
     # ---------------------------------------------------------- internals
     def _decide(self, action_id: str, status: str, reason: str | None) -> Action:

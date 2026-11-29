@@ -1,0 +1,12 @@
+{
+  "temporary": true,
+  "note": "Fictional demo work. Pending actions in the system also count as work (added in code).",
+  "records": [
+    {"work_id": "W001", "department": "sales", "owner": "sam", "title": "Follow up with Jake Morrison about a replacement truck", "status": "in_progress", "related": "L001"},
+    {"work_id": "W002", "department": "sales", "owner": "sam", "title": "Prepare Leo Chen's Friday test drive", "status": "todo", "related": "L006"},
+    {"work_id": "W003", "department": "service", "owner": "dana", "title": "Confirm the V008 donor part fits Maria Alvarez's Fiat 500X", "status": "in_progress", "related": "S102"},
+    {"work_id": "W004", "department": "service", "owner": "dana", "title": "Update Emily Tran's service estimate", "status": "done", "related": "C004"},
+    {"work_id": "W005", "department": "parts", "owner": "priya", "title": "Arrange transport for the V008 part from Calgary", "status": "blocked", "related": "S102"},
+    {"work_id": "W006", "department": "parts", "owner": "priya", "title": "Reconcile this week's supplier invoices", "status": "todo"}
+  ]
+}

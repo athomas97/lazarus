@@ -33,7 +33,7 @@ async def test_jake_sold_truck_is_caught_then_fixed(orch):
 
 async def test_pulse_is_plain_code(orch):
     pulses = await orch.scan_leads()
-    assert pulses == {"L001": "flatlining", "L002": "dead", "L003": "healthy", "L004": "weak", "L005": "healthy"}
+    assert pulses == {"L001": "flatlining", "L002": "dead", "L003": "healthy", "L004": "weak", "L005": "healthy", "L006": "healthy"}
 
 
 async def test_opted_out_lead_gets_no_draft_and_no_ai_call(orch):

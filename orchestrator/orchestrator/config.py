@@ -8,15 +8,16 @@ from __future__ import annotations
 import os
 import re
 import sys
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Literal
 
 from dotenv import dotenv_values
-from pydantic import BaseModel, SecretStr
+from pydantic import BaseModel, Field, SecretStr
 
 TEXT_ROUTES = ("LEAD_DRAFT", "PARTS_AGENT", "TRADEIN_DRAFT", "TONE_CHECK", "REPLY_TAG")
-VOICE_ROUTES = ("SERVICE_CALL",)
+VOICE_ROUTES = ("SERVICE_CALL", "SECRETARY_CALL")
 ROUTE_KINDS: dict[str, str] = {**{r: "text" for r in TEXT_ROUTES}, **{r: "voice" for r in VOICE_ROUTES}}
 KINDS = ("text", "voice")
 PROVIDERS = ("openai", "fake")
@@ -32,6 +33,11 @@ LIMIT_VARS: dict[str, tuple[str, type, float]] = {
     "LAZARUS_LEAD_FLATLINE_DAYS": ("lead_flatline_days", int, 0),
     "LAZARUS_LEAD_DEAD_DAYS": ("lead_dead_days", int, 0),
 }
+
+TELEPHONY_MODES = ("simulated", "twilio")
+SLOT_DEFAULTS = {"morning": "08:00", "afternoon": "13:00", "evening": "17:30"}
+_HHMM_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+_E164_RE = re.compile(r"^\+[1-9]\d{6,14}$")
 
 _NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 
@@ -82,6 +88,17 @@ class Settings(BaseModel):
     lead_weak_days: int
     lead_flatline_days: int
     lead_dead_days: int
+    telephony: Literal["simulated", "twilio"] = "simulated"
+    twilio_account_sid: SecretStr | None = None
+    twilio_auth_token: SecretStr | None = None
+    twilio_from_number: str | None = None
+    public_base_url: str | None = None
+    slot_times: dict[str, str] = Field(default_factory=lambda: dict(SLOT_DEFAULTS))
+    quiet_hours_start: str = "20:00"
+    quiet_hours_end: str = "07:30"
+    call_retry_minutes: int = 10
+    call_max_minutes: int = 10
+    default_timezone: str = "America/Vancouver"
 
     def __repr__(self) -> str:
         return f"Settings(backends={list(self.backends)}, routes={ {r: c.backend for r, c in self.routes.items()} })"
@@ -184,6 +201,9 @@ def load_settings(env: Mapping[str, str]) -> Settings:
 
     for route, need in ROUTE_KINDS.items():
         var = f"LAZARUS_ROUTE_{route}"
+        if get(var) is None and route == "SECRETARY_CALL" and get("LAZARUS_ROUTE_SERVICE_CALL"):
+            # Older configs: the secretary shares the service-call voice backend until a route is set.
+            env = {**env, var: get("LAZARUS_ROUTE_SERVICE_CALL")}
         if get(var) is None:
             problems.append(f"{var} is missing")
             continue
@@ -223,9 +243,64 @@ def load_settings(env: Mapping[str, str]) -> Settings:
     ):
         problems.append("LAZARUS_LEAD_WEAK_DAYS < LAZARUS_LEAD_FLATLINE_DAYS < LAZARUS_LEAD_DEAD_DAYS must hold")
 
+    extra = _load_secretary_settings(get, problems)
+
     if problems:
         raise ConfigError(problems)
-    return Settings(backends=backends, routes=routes, parts_mcp_url=mcp_url, parts_mcp_command=mcp_cmd, **limits)
+    return Settings(backends=backends, routes=routes, parts_mcp_url=mcp_url, parts_mcp_command=mcp_cmd, **limits, **extra)
+
+
+def _load_secretary_settings(get, problems: list[str]) -> dict:
+    """Telephony, call slots, quiet hours. Twilio values are only required when LAZARUS_TELEPHONY=twilio."""
+    out: dict = {}
+    mode = (get("LAZARUS_TELEPHONY") or "simulated").lower()
+    if mode not in TELEPHONY_MODES:
+        problems.append("LAZARUS_TELEPHONY must be 'simulated' or 'twilio'")
+        mode = "simulated"
+    out["telephony"] = mode
+    sid, token, from_number = get("TWILIO_ACCOUNT_SID"), get("TWILIO_AUTH_TOKEN"), get("TWILIO_FROM_NUMBER")
+    public = get("LAZARUS_PUBLIC_BASE_URL")
+    if mode == "twilio":
+        for var, value in (("TWILIO_ACCOUNT_SID", sid), ("TWILIO_AUTH_TOKEN", token),
+                           ("TWILIO_FROM_NUMBER", from_number), ("LAZARUS_PUBLIC_BASE_URL", public)):
+            if value is None:
+                problems.append(f"{var} is missing (required when LAZARUS_TELEPHONY=twilio)")
+        if from_number and not _E164_RE.match(from_number):
+            problems.append("TWILIO_FROM_NUMBER must be in E.164 format, like +16045550100")
+        if public and not public.startswith(("https://", "http://")):
+            problems.append("LAZARUS_PUBLIC_BASE_URL must start with https:// (use your ngrok URL)")
+    out.update(twilio_account_sid=SecretStr(sid) if sid else None, twilio_auth_token=SecretStr(token) if token else None,
+               twilio_from_number=from_number, public_base_url=public.rstrip("/") if public else None)
+
+    slots = dict(SLOT_DEFAULTS)
+    for slot in SLOT_DEFAULTS:
+        var = f"LAZARUS_SLOT_{slot.upper()}"
+        value = get(var)
+        if value is not None:
+            if _HHMM_RE.match(value):
+                slots[slot] = value
+            else:
+                problems.append(f"{var} must be a time like 08:00")
+    out["slot_times"] = slots
+    for var, field, default in (("LAZARUS_QUIET_HOURS_START", "quiet_hours_start", "20:00"),
+                                ("LAZARUS_QUIET_HOURS_END", "quiet_hours_end", "07:30")):
+        value = get(var) or default
+        if _HHMM_RE.match(value):
+            out[field] = value
+        else:
+            problems.append(f"{var} must be a time like 20:00")
+    for var, field, default in (("LAZARUS_CALL_RETRY_MINUTES", "call_retry_minutes", "10"),
+                                ("LAZARUS_CALL_MAX_MINUTES", "call_max_minutes", "10")):
+        value = _number(get(var) or default, int, 1, var, problems)
+        if value is not None:
+            out[field] = value
+    tz = get("LAZARUS_DEFAULT_TIMEZONE") or "America/Vancouver"
+    try:
+        ZoneInfo(tz)
+        out["default_timezone"] = tz
+    except (ZoneInfoNotFoundError, ValueError, OSError):
+        problems.append("LAZARUS_DEFAULT_TIMEZONE is not a known IANA timezone (on Windows, install the tzdata package)")
+    return out
 
 
 def _number(raw: str, typ: type, minimum: float, var: str, problems: list[str]):
@@ -256,6 +331,7 @@ FAKE_DEFAULTS: dict[str, str] = {
     "LAZARUS_ROUTE_TONE_CHECK": "fast",
     "LAZARUS_ROUTE_REPLY_TAG": "fast",
     "LAZARUS_ROUTE_SERVICE_CALL": "voice",
+    "LAZARUS_ROUTE_SECRETARY_CALL": "voice",
     "LAZARUS_AGENT_MAX_STEPS": "6",
     "LAZARUS_GUARDRAIL_MAX_RETRIES": "2",
     "LAZARUS_TRADEIN_REPAIR_THRESHOLD": "3000",
@@ -271,7 +347,7 @@ def fake_env(env: Mapping[str, str]) -> dict[str, str]:
 
     If no Parts MCP location is configured, spawn the local `parts` package over stdio.
     """
-    merged = {**FAKE_DEFAULTS, **env}
+    merged = {**FAKE_DEFAULTS, **env, "LAZARUS_TELEPHONY": "simulated"}  # --fake never dials
     for name in merged["LAZARUS_BACKENDS"].split(","):
         if name.strip():
             merged[backend_prefix(name.strip()) + "PROVIDER"] = "fake"

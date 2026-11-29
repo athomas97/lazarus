@@ -1,0 +1,9 @@
+{
+  "temporary": true,
+  "note": "Fictional demo preferences. `consent: true` records consent when the fixtures load.",
+  "records": [
+    {"employee_id": "priya", "enabled": true, "slot": "morning", "time": "08:00", "days": ["mon", "tue", "wed", "thu", "fri"], "timezone": "America/Vancouver", "topics": ["leads", "parts", "team_updates"], "consent": true},
+    {"employee_id": "sam", "enabled": false, "slot": "morning", "time": "08:00", "days": ["mon", "tue", "wed", "thu", "fri"], "timezone": "America/Vancouver"},
+    {"employee_id": "dana", "enabled": false, "slot": "morning", "time": "08:00", "days": ["mon", "tue", "wed", "thu", "fri"], "timezone": "America/Vancouver"}
+  ]
+}

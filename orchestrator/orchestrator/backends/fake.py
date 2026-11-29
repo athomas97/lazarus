@@ -300,6 +300,8 @@ class FakeVoiceSession:
 
 
 async def demo_voice_turn(session: FakeVoiceSession, text: str) -> None:
+    if any(t.name == "get_briefing" for t in session.tools):
+        return await secretary_voice_turn(session, text)
     if any(t.name == "lazarus_probe" for t in session.tools):
         await session.call_tool("lazarus_probe", {"ok": True})
         await session.say("Probe complete.")
@@ -323,3 +325,84 @@ async def demo_voice_turn(session: FakeVoiceSession, text: str) -> None:
     else:
         text_out = f"{intro}Your part is on its way, and the service team will update you as soon as it arrives."
     await session.say(text_out)
+
+
+# ---------------------------------------------------------------- secretary brain
+
+_YES = {"yes", "yeah", "yep", "yup", "correct", "right", "sure", "that's right", "please do", "go ahead", "confirm"}
+_NO = {"no", "nope", "cancel", "don't", "never mind"}
+_BYE = ("goodbye", "bye", "that's all", "that is all", "nothing else")
+_DEPARTMENTS = ("management", "sales", "service", "parts")
+
+
+async def secretary_voice_turn(session: FakeVoiceSession, text: str) -> None:
+    """Deterministic secretary: briefing, team status, callbacks with read-back + confirmation, goodbye."""
+    me = re.search(r"employee_id: (\w+)", session.instructions)
+    me = me.group(1) if me else "priya"
+    memo: dict = session.__dict__.setdefault("memo", {"pending": None, "done": []})
+    t = text.lower().strip()
+    bare = t.strip(" .!?,")
+
+    async def propose(tool: str, args: dict) -> None:
+        out = await session.call_tool(tool, args)
+        if "error" in out:
+            await session.say(out["error"])
+        elif out.get("status") == "needs_confirmation":
+            memo["pending"] = (tool, args)
+            await session.say(f"{out['read_back']}, right?")
+        else:
+            await session.say(f"Done. {out.get('summary', '')}")
+
+    if t.startswith("[the call has just connected"):
+        b = await session.call_tool("get_briefing", {"employee_id": me})
+        parts = [f"Good morning {b['employee']}. This is Lazarus, the dealership's AI assistant."]
+        parts += [f"{x}." for x in b["top_attention"]]
+        for label, n in b["counts"]["pending_by_type"].items():
+            if "trade-in" in label:
+                parts.append(f"There is also {n} {label} waiting for sales.")
+        await session.say(" ".join(parts) + " Anything you'd like me to do?")
+    elif memo["pending"] and bare in _YES:
+        tool, args = memo["pending"]
+        memo["pending"] = None
+        out = await session.call_tool(tool, {**args, "confirmed": True})
+        if "error" in out:
+            await session.say(out["error"])
+        else:
+            memo["done"].append(out.get("summary", ""))
+            await session.say(f"Done. {out.get('summary', '')}. Anything else?")
+    elif memo["pending"] and bare in _NO:
+        memo["pending"] = None
+        await session.say("Okay, I won't change anything. Anything else?")
+    elif "working on" in t or "team status" in t:
+        dept = next((d for d in _DEPARTMENTS if d in t), None)
+        out = await session.call_tool("get_team_status", {"department": dept} if dept else {})
+        infos = {out["department"]: out} if dept else out
+        lines = []
+        for d, info in infos.items():
+            for o in info["owners"]:
+                work = "; ".join(i["title"] + (" (blocked)" if i["status"] == "blocked" else "") for i in o["items"] if i["status"] != "done")
+                if work:
+                    lines.append(f"In {d}, {o['owner']} is working on: {work}.")
+            for p in info["pending_approvals"]:
+                lines.append(f"Waiting for approval: {p['summary']}.")
+        await session.say(" ".join(lines) or "Nothing open there right now.")
+    elif m := re.search(r"have (\w+) call (.+?) ((?:tomorrow|today|on|at|in) .+?)[.!]?$", text.strip(), re.I):
+        who, customer, when = m.groups()
+        who = who.lower()
+        found = await session.call_tool("find_customer", {"name": customer})
+        if not isinstance(found, dict) or "error" in found or not found.get("result", found):
+            await session.say(f"I couldn't find a customer called {customer}.")
+            return
+        rows = found.get("result", found)
+        await propose("schedule_callback", {"kind": "customer_callback", "assigned_to": who, "customer_id": rows[0]["customer_id"],
+                                            "scheduled_for": when, "reason": "a follow-up"})
+    elif m := re.search(r"call me back (.+?) (?:to|about|for) (.+?)[.!]?$", text.strip(), re.I):
+        await propose("schedule_callback", {"kind": "call_me_back", "assigned_to": me, "scheduled_for": m.group(1),
+                                            "reason": m.group(2)})
+    elif any(w in t for w in _BYE):
+        await session.call_tool("end_call", {})
+        done = memo["done"]
+        recap = ("I've made these changes: " + "; ".join(done) + ".") if done else "I didn't change anything."
+        await session.say(f"{recap} Goodbye.")
+    else:
+        await session.say("I can give you a briefing, say what each team is working on, or schedule callbacks.")

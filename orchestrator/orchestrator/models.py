@@ -142,3 +142,82 @@ class ActivityEvent(BaseModel):
     entity: dict[str, str] = Field(default_factory=dict)
     backend: str | None = None
     duration_ms: int | None = None
+
+
+# ---------------------------------------------------------------- secretary: employees, calls, callbacks
+
+Department = Literal["management", "sales", "service", "parts"]
+Slot = Literal["morning", "afternoon", "evening", "custom"]
+WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
+class Employee(BaseModel):
+    employee_id: str
+    name: str
+    role: str
+    department: Department
+    phone: str | None = None  # E.164. Demo numbers come from .env, never from fixtures.
+    timezone: str = "America/Vancouver"
+
+    @property
+    def first_name(self) -> str:
+        return self.name.split()[0]
+
+    @property
+    def is_manager(self) -> bool:
+        return self.department == "management"
+
+
+class CallPreference(BaseModel):
+    employee_id: str
+    enabled: bool = False
+    slot: Slot = "morning"
+    time: str = "08:00"  # local HH:MM
+    days: list[str] = Field(default_factory=lambda: ["mon", "tue", "wed", "thu", "fri"])
+    timezone: str = "America/Vancouver"
+    topics: list[str] = Field(default_factory=list)
+    consent_recorded_at: datetime | None = None  # the call is never placed without it
+    last_called_for: str | None = None  # slot (UTC ISO) already called, so a restart never double-calls
+
+
+CallbackKind = Literal["call_me_back", "customer_callback"]
+CallbackStatus = Literal["scheduled", "done", "cancelled"]
+
+
+class Callback(BaseModel):
+    callback_id: str = ""
+    kind: CallbackKind
+    assigned_to: str
+    customer_id: str | None = None
+    scheduled_for: datetime  # timezone-aware
+    reason: str
+    status: CallbackStatus = "scheduled"
+    created_by: str  # "agent" or an employee_id
+    source_call_id: str | None = None
+
+
+WorkStatus = Literal["todo", "in_progress", "blocked", "done"]
+
+
+class WorkItem(BaseModel):
+    work_id: str
+    department: Department
+    owner: str  # employee_id
+    title: str
+    status: WorkStatus
+    related: str | None = None  # lead, service or customer id
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
+CallOutcome = Literal["completed", "no_answer", "failed", "simulated"]
+
+
+class CallLog(BaseModel):
+    call_id: str
+    employee_id: str
+    started_at: datetime
+    ended_at: datetime | None = None
+    outcome: CallOutcome = "failed"
+    transcript: list[tuple[str, str]] = Field(default_factory=list)
+    tools_used: list[str] = Field(default_factory=list)
+    callbacks_created: list[str] = Field(default_factory=list)

@@ -5,7 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Protocol
 
-from orchestrator.models import Action, ActivityEvent, Customer, Lead, Message, ServiceRequest, Vehicle
+from orchestrator.models import (
+    Action, ActivityEvent, Callback, CallLog, CallPreference, Customer, Employee, Lead, Message, ServiceRequest,
+    Vehicle, WorkItem,
+)
 
 
 class LeadRepo(Protocol):
@@ -53,6 +56,35 @@ class ActivityRepo(Protocol):
         ...
 
 
+class EmployeeRepo(Protocol):
+    def get(self, employee_id: str) -> Employee | None: ...
+    def list(self) -> list[Employee]: ...
+
+
+class PreferenceRepo(Protocol):
+    def get(self, employee_id: str) -> CallPreference | None: ...
+    def list(self) -> list[CallPreference]: ...
+    def save(self, pref: CallPreference) -> None: ...
+
+
+class CallbackRepo(Protocol):
+    def add(self, callback: Callback) -> Callback:
+        """Store a new callback and assign its callback_id."""
+        ...
+    def get(self, callback_id: str) -> Callback | None: ...
+    def list(self, employee_id: str | None = None, status: str | None = None) -> list[Callback]: ...
+    def update(self, callback: Callback) -> None: ...
+
+
+class WorkItemRepo(Protocol):
+    def list(self, department: str | None = None) -> list[WorkItem]: ...
+
+
+class CallLogRepo(Protocol):
+    def add(self, log: CallLog) -> None: ...
+    def list(self, employee_id: str | None = None) -> list[CallLog]: ...
+
+
 @dataclass
 class Repos:
     leads: LeadRepo
@@ -61,3 +93,8 @@ class Repos:
     services: ServiceRepo
     actions: ActionRepo
     activity: ActivityRepo
+    employees: EmployeeRepo
+    preferences: PreferenceRepo
+    callbacks: CallbackRepo
+    work_items: WorkItemRepo
+    call_logs: CallLogRepo

@@ -2,7 +2,7 @@
 
 The backend loop for Lazarus. It receives events, runs the matching workflow, calls AI models and tools, checks the output in plain code, and produces **actions** for a human to approve. It also writes an **activity log** for the agent activity panel.
 
-It does not send anything itself: SMS, email and calls are simulated by creating actions. There is no REST API or database here. The backend teammate wraps the [public interface](#public-interface), and the database teammate implements the [repositories](#swapping-in-a-real-database).
+It does not send anything itself: SMS and email are simulated by creating actions. The one exception is the opt-in [voice secretary](#voice-secretary-scheduled-phone-calls), which phones employees (never customers). There is no database here, and the REST API lives in `../backend`. The backend teammate wraps the [public interface](#public-interface), and the database teammate implements the [repositories](#swapping-in-a-real-database).
 
 ## Quick start
 
@@ -87,6 +87,50 @@ The kind is checked at startup and again at call time. `router.text("SERVICE_CAL
 
 **Fallback:** `LAZARUS_ROUTE_<ROUTE>_FALLBACK=<backend>` is optional and must name a different backend of the same kind. It is used only when the primary call fails (a network or HTTP error, or a timeout after the SDK's retries), and every use is logged as a `fallback` activity event. With no fallback configured, the failure surfaces as an `error` event; nothing silently switches backends.
 
+## Voice secretary (scheduled phone calls)
+
+Lazarus phones **employees who opted in** at their preferred time, gives a spoken briefing (under 45 seconds), then answers questions and acts like a secretary: summaries, what each team is working on, and scheduling callbacks. It **never calls customers**. A `customer_callback` is a task for an employee.
+
+```sh
+uv run python -m orchestrator.cli demo secretary --fake                 # full scripted demo, no keys, no phone
+uv run python -m orchestrator.cli demo secretary --fake --interactive   # you type Priya's lines
+uv run python -m orchestrator.cli call-now priya                        # rings DEMO_MANAGER_PHONE with LAZARUS_TELEPHONY=twilio
+```
+
+The **Secretary** tab in the web console shows the same data: call preference (with a "Call now" button), the briefing, team status, scheduled callbacks and every call's transcript.
+
+**Call preferences** per employee: `enabled`, `slot` (morning/afternoon/evening/custom), local `time`, `days`, `timezone`, `topics`, and `consent_recorded_at` (no consent, no call). Slot times come from `LAZARUS_SLOT_*`. Times are computed in the employee's timezone, so daylight saving never shifts a call. Change them with `await orch.set_call_preference("sam", slot="evening", enabled=True, consent=True)`, by voice (`update_call_preference`) or `PUT /api/employees/{id}/call-preference`.
+
+**Rules enforced in code** (not just the prompt):
+- *Confirm before every write.* A write tool first returns a read-back. `confirmed: true` is refused unless that exact change was proposed earlier **and** the employee has spoken since, so a proposal and its yes can't land in the same turn.
+- *Times:* the AI passes "tomorrow at 10"; a plain-code parser resolves it in the employee's timezone. A bare hour means business hours (7-11 morning, 1-6 afternoon). Past times and **quiet hours** (`LAZARUS_QUIET_HOURS_*`) are refused, and the agent offers the next allowed time.
+- *Permissions:* a manager can schedule for anyone; everyone else only for themselves. Everyone can see every team's status.
+- *Only real numbers:* after each call the transcript is checked for numbers that appear in no tool result, for read-out phone numbers and for payment details. Findings are logged as `VIOLATION` guardrail events with the `call_id`.
+- *No double calls:* one lock per employee, plus `last_called_for` on the preference, so a restart or slow tick never repeats a slot. A slot is only called within 15 minutes of its time. No answer: one retry after `LAZARUS_CALL_RETRY_MINUTES`, then stop. Every attempt gets a `CallLog`.
+
+The scheduler (a 30 s asyncio tick) starts automatically with `LAZARUS_TELEPHONY=twilio`; pass `start_scheduler=True` to `Orchestrator.from_env` to run it with simulated calls.
+
+### Phone setup (Twilio + ngrok)
+
+1. Create a Twilio account, get a voice-capable number, and copy the Account SID and Auth Token.
+2. **Trial accounts can only call verified numbers** and play a short trial message before connecting. Verify the employee's mobile under *Verified Caller IDs* in the Twilio console.
+3. Start a tunnel to the media stream server (port 8765): `ngrok http 8765`, and copy the `https://...` URL.
+4. In `.env` set `LAZARUS_TELEPHONY=twilio`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER`, `LAZARUS_PUBLIC_BASE_URL` (the ngrok URL) and `DEMO_MANAGER_PHONE` (E.164).
+5. Set `LAZARUS_BACKEND_VOICE_AUDIO_FORMAT=g711_ulaw` so phone audio (µ-law 8 kHz) passes straight through. With `pcm16` it is converted by `telephony/audio.py`.
+6. `uv run python -m orchestrator.cli check-config` shows the telephony mode, the public URL and the trial notes; a missing Twilio variable fails here, by name. Then `uv run python -m orchestrator.cli call-now priya`.
+
+How it works: the Twilio REST API starts the call with inline TwiML `<Connect><Stream>` pointing at `wss://<public url>/twilio-media`. Only when the employee answers does the voice session open. Audio is bridged both ways. When the caller starts speaking, Twilio's outbound buffer is cleared (barge-in). The call hangs up after goodbye, at `LAZARUS_CALL_MAX_MINUTES`, or on error.
+
+**If the venue's network or phone signal fails:** run with `LAZARUS_TELEPHONY=simulated` (or `demo secretary --fake`, or the Call now button on the Secretary tab). Same agent, same tools, no phone.
+
+### Assumptions
+
+- Quiet hours always apply to scheduled calls and callbacks, and to `call-now` only with real telephony (a simulated call rings no phone).
+- A missed callback (server down for more than 15 minutes past its time) is cancelled and logged, not called late.
+- Callbacks, call logs, preferences, employees and work items are in-memory like the other repositories, so they reset with the demo. `EmployeeRepo`, `PreferenceRepo`, `CallbackRepo`, `WorkItemRepo` and `CallLogRepo` are the interfaces a real database implements.
+- `LAZARUS_ROUTE_SECRETARY_CALL` falls back to the `SERVICE_CALL` backend if unset, so older `.env` files keep working.
+- The tzdata release in the venv puts British Columbia on permanent daylight time from November 2026, so Vancouver has no fall-back this year. The DST test uses Los Angeles for fall-back.
+
 ## Public interface
 
 ```python
@@ -106,6 +150,12 @@ await call.send_audio(chunk)                         # or call.send_text("...") 
 async for out in call.audio_out(): ...               # audio for the caller (pcm16 24 kHz or g711 µ-law)
 await call.end()                                     # runs post-call checks; returns any actions created
 await orch.shutdown()
+
+# secretary
+orch.get_call_preference("priya") / await orch.set_call_preference("priya", time="13:00")
+call_id = await orch.trigger_call_now("priya")       # wait=True also waits for the call to finish
+orch.list_callbacks(employee_id=None, status=None) / orch.list_call_logs(employee_id=None)
+orch.team_status(department=None)                    # same data the secretary reads aloud
 ```
 
 Approving or rejecting only changes the action's status and logs it, because sending is simulated. Actions match the team contract, plus two extra fields: `decided_at` and `decision_reason`. Activity events use the kinds in the contract. Approvals are logged as `event_received`.

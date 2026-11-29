@@ -1,0 +1,9 @@
+{
+  "temporary": true,
+  "note": "Fictional demo staff. Phone numbers come from .env (DEMO_MANAGER_PHONE), never from here.",
+  "records": [
+    {"employee_id": "priya", "name": "Priya Shah", "role": "General Manager", "department": "management"},
+    {"employee_id": "sam", "name": "Sam Lee", "role": "Sales", "department": "sales"},
+    {"employee_id": "dana", "name": "Dana Ortiz", "role": "Service Advisor", "department": "service"}
+  ]
+}

@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 
 from orchestrator.config import load_env
 from orchestrator.loop import Orchestrator
+from orchestrator.secretary import SecretaryError
 from orchestrator.models import Action, ActivityEvent, Event, EventType, utcnow
 from orchestrator.workflows.lead_revival import compute_pulse
 from orchestrator.workflows.morning_report import MorningReport, generate_morning_report
@@ -62,6 +63,17 @@ class CallIn(BaseModel):
 
 class CallMessageIn(BaseModel):
     text: str = Field(min_length=1)
+
+class CallPreferenceIn(BaseModel):
+    """Any subset of these changes the employee's briefing-call preference. `consent` records their opt-in."""
+
+    slot: Literal["morning", "afternoon", "evening", "custom"] | None = None
+    time: str | None = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    days: list[str] | None = None
+    enabled: bool | None = None
+    topics: list[str] | None = None
+    consent: bool | None = None
+
 
 class PartsQuestionIn(BaseModel):
     question: str = Field(min_length=1, max_length=300)
@@ -174,6 +186,8 @@ def create_app(factory: OrchestratorFactory | None = None, *, fake: bool = False
                        "tradein_repair_threshold": s.tradein_repair_threshold, "tradein_wait_days": s.tradein_wait_days,
                        "lead_weak_days": s.lead_weak_days, "lead_flatline_days": s.lead_flatline_days,
                        "lead_dead_days": s.lead_dead_days},
+            "telephony": {"mode": s.telephony, "quiet_hours": [s.quiet_hours_start, s.quiet_hours_end],
+                          "slots": s.slot_times, "retry_minutes": s.call_retry_minutes, "max_minutes": s.call_max_minutes},
         }
 
     @app.post("/api/reset")
@@ -282,6 +296,75 @@ def create_app(factory: OrchestratorFactory | None = None, *, fake: bool = False
         if report is None:
             raise HTTPException(404, "Unknown demo employee")
         return report
+
+    # ------------------------------------------------------------ secretary (scheduled calls)
+    def employee_view(e) -> dict[str, Any]:
+        o = orch()
+        pref = o.get_call_preference(e.employee_id)
+        # The phone number itself is never returned, only whether one is on file.
+        return {**e.model_dump(mode="json", exclude={"phone"}), "has_phone": bool(e.phone),
+                "preference": pref.model_dump(mode="json")}
+
+    def employee_or_404(employee_id: str):
+        e = orch().ctx.repos.employees.get(employee_id)
+        if e is None:
+            raise HTTPException(404, f"Unknown employee_id '{employee_id}'")
+        return e
+
+    @app.get("/api/employees")
+    async def employees():
+        return [employee_view(e) for e in orch().ctx.repos.employees.list()]
+
+    @app.get("/api/employees/{employee_id}/briefing")
+    async def employee_briefing(employee_id: str):
+        employee_or_404(employee_id)
+        return orch().secretary.briefing(employee_id)
+
+    @app.get("/api/employees/{employee_id}/call-preference")
+    async def get_call_preference(employee_id: str):
+        employee_or_404(employee_id)
+        return orch().get_call_preference(employee_id).model_dump(mode="json")
+
+    @app.put("/api/employees/{employee_id}/call-preference")
+    async def set_call_preference(employee_id: str, body: CallPreferenceIn):
+        employee_or_404(employee_id)
+        try:
+            pref = await orch().set_call_preference(employee_id, **body.model_dump(exclude_none=True))
+        except SecretaryError as e:
+            raise HTTPException(422, str(e)) from None
+        return pref.model_dump(mode="json")
+
+    @app.post("/api/employees/{employee_id}/call-now", status_code=202)
+    async def call_now(employee_id: str, wait: bool = False):
+        """Place a briefing call now (a real phone call with LAZARUS_TELEPHONY=twilio, otherwise simulated)."""
+        employee_or_404(employee_id)
+        try:
+            call_id = await orch().trigger_call_now(employee_id, wait=wait)
+        except PermissionError as e:
+            raise HTTPException(403, str(e)) from None
+        return {"call_id": call_id, "telephony": orch().telephony.name}
+
+    @app.get("/api/callbacks")
+    async def callbacks(employee_id: str | None = None, status: Literal["scheduled", "done", "cancelled"] | None = None):
+        o = orch()
+        out = []
+        for cb in o.list_callbacks(employee_id, status):
+            c = o.ctx.repos.customers.get(cb.customer_id) if cb.customer_id else None
+            who = o.ctx.repos.employees.get(cb.assigned_to)
+            out.append({**cb.model_dump(mode="json"), "customer_name": c.name if c else None,
+                        "assigned_to_name": who.name if who else cb.assigned_to})
+        return out
+
+    @app.get("/api/call-logs")
+    async def call_logs(employee_id: str | None = None):
+        o = orch()
+        return [{**l.model_dump(mode="json"), "transcript": [{"role": r, "text": t} for r, t in l.transcript],
+                 "employee_name": (e.name if (e := o.ctx.repos.employees.get(l.employee_id)) else l.employee_id)}
+                for l in reversed(o.list_call_logs(employee_id))]
+
+    @app.get("/api/team-status")
+    async def team_status(department: Literal["management", "sales", "service", "parts"] | None = None):
+        return orch().team_status(department)
 
     # ------------------------------------------------------------ events (triggers)
     @app.post("/api/events", status_code=202)

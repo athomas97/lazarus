@@ -44,6 +44,15 @@ export const api = {
   sendDraft: (id, revision) => post(`/actions/${id}/send`, { revision }),
   reject: (id, reason) => post(`/actions/${id}/reject`, { reason }),
 
+  // Secretary: scheduled briefing calls, callbacks, team status.
+  employees: () => get('/employees'),
+  briefing: (id) => get(`/employees/${encodeURIComponent(id)}/briefing`),
+  setCallPreference: (id, changes) => request('PUT', `/employees/${encodeURIComponent(id)}/call-preference`, changes),
+  callNow: (id) => post(`/employees/${encodeURIComponent(id)}/call-now?wait=true`),
+  callbacks: () => get('/callbacks'),
+  callLogs: () => get('/call-logs'),
+  teamStatus: () => get('/team-status'),
+
   activity: (since) => get(`/activity?since=${since}`),
 
   startCall: (serviceId) => post('/calls', { service_id: serviceId }),

@@ -29,6 +29,12 @@ class ToolRegistry:
     def __init__(self) -> None:
         self._tools: dict[str, Tool] = {}
 
+    def child(self) -> ToolRegistry:
+        """A copy with the same tools, so a call can add tools bound to itself without touching the shared registry."""
+        c = ToolRegistry()
+        c._tools = dict(self._tools)
+        return c
+
     def register(self, tool: Tool) -> None:
         self._tools[tool.name] = tool
 

@@ -8,6 +8,8 @@ dependencies = [
     "openai>=3.60.0",
     "pydantic>=2.14.4",
     "python-dotenv>=1.2.4",
+    "tzdata>=2025.2",  # IANA timezones on Windows
+    "websockets>=13",  # Twilio Media Streams endpoint
 ]
 
 [dependency-groups]

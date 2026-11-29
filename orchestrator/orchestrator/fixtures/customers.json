@@ -8,6 +8,7 @@
     {"customer_id": "C004", "name": "Emily Tran", "phone": "+1-555-0104", "email": "emily.t@example.com", "contact_preference": "email", "opted_out": false},
     {"customer_id": "C005", "name": "Noah Fischer", "phone": "+1-555-0105", "email": "noah.f@example.com", "contact_preference": "sms", "opted_out": false},
     {"customer_id": "C006", "name": "Grace Kim", "phone": "+1-555-0106", "email": "grace.k@example.com", "contact_preference": "email", "opted_out": false},
-    {"customer_id": "C007", "name": "Priya Natarajan", "phone": "+1-555-0107", "email": "priya.n@example.com", "contact_preference": "email", "opted_out": false}
+    {"customer_id": "C007", "name": "Priya Natarajan", "phone": "+1-555-0107", "email": "priya.n@example.com", "contact_preference": "email", "opted_out": false},
+    {"customer_id": "C008", "name": "Leo Chen", "phone": "+1-555-0108", "email": "leo.c@example.com", "contact_preference": "sms", "opted_out": false}
   ]
 }

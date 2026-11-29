@@ -5,6 +5,7 @@ import { api } from './api.js'
 import CallView from './components/CallView.jsx'
 import MorningBriefing from './components/MorningBriefing.jsx'
 import PartsChat from './components/PartsChat.jsx'
+import Secretary from './components/Secretary.jsx'
 import { ApprovalsView, LeadsView, ServiceView } from './components/Views.jsx'
 import { AsyncButton, Pill } from './components/common.jsx'
 import Dashboard from './components/console/Dashboard.jsx'
@@ -25,6 +26,7 @@ function App() {
   const [callServiceId, setCallServiceId] = useState(null)
   const [demoRevision, setDemoRevision] = useState(0)
   const [briefingTarget, setBriefingTarget] = useState(null)
+  const [activityTick, setActivityTick] = useState(0)
   const lastId = useRef(0)
 
   const inventory = useMemo(() => Object.fromEntries(inventoryList.map((v) => [v.vehicle_id, v])), [inventoryList])
@@ -59,6 +61,7 @@ function App() {
         const events = await api.activity(lastId.current)
         if (events.length) {
           lastId.current = events.at(-1).id
+          setActivityTick((t) => t + 1)
           await refresh()
         }
       } catch {
@@ -84,6 +87,7 @@ function App() {
     { id: 'dashboard', label: 'Dashboard' },
     { id: 'approvals', label: 'Approvals', count: pending },
     { id: 'call', label: 'Service call' },
+    { id: 'secretary', label: 'Secretary' },
   ]
   const stats = [
     { label: 'Leads at risk', value: atRisk.length },
@@ -173,6 +177,7 @@ function App() {
               onError={setError}
             />
           )}
+          {tab === 'secretary' && <Secretary tick={activityTick} telephony={config?.telephony} onError={setError} />}
         </main>
         {health?.fake && (
           <div className="dashboard-sidebar" key={demoRevision}>
