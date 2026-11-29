@@ -1,5 +1,7 @@
-"""API tests: fake AI backends, the real Parts MCP server in-memory, no keys, no network."""
+"""API tests: fake AI backends, the real Parts MCP server in-memory, no network."""
 
+import sqlite3
+from contextlib import closing
 import pytest
 from fastapi.testclient import TestClient
 from parts.server import mcp as parts_server
@@ -26,6 +28,26 @@ def test_health_and_config(client):
     cfg = client.get("/api/config").json()
     assert {b["name"]: b["kind"] for b in cfg["backends"]} == {"main": "text", "fast": "text", "voice": "voice"}
     assert "api_key" not in str(cfg).lower()
+
+
+def test_public_diagnostics_do_not_return_key_values(monkeypatch, caplog):
+    sentinels = {
+        "OPENROUTER_API_KEY": "dummy-openrouter-value-for-tests",
+        "TWILIO_AUTH_TOKEN": "dummy-twilio-value-for-tests",
+        "LAZARUS_BACKEND_MAIN_API_KEY": "dummy-main-provider-key-for-tests",
+    }
+    for key, value in sentinels.items():
+        monkeypatch.setenv(key, value)
+
+    async def factory():
+        return await Orchestrator.from_env(fake_env(sentinels), mcp_transport=parts_server)
+
+    with TestClient(create_app(factory, fake=True)) as client:
+        for endpoint in ("/api/config", "/api/health", "/api/activity", "/openapi.json"):
+            response = client.get(endpoint)
+            assert response.status_code == 200
+            assert all(value not in response.text for value in sentinels.values())
+    assert all(value not in caplog.text for value in sentinels.values())
 
 
 def test_data_views(client):
@@ -177,6 +199,21 @@ def test_parts_chat_uses_current_fitment_and_follows_year_changes(client, invent
     later = client.post(endpoint, json={"question": "What about 2005?", "context": fit["context"]}).json()
     assert later["status"] == "no_match" and later["matches"] == []
     assert later["context"]["year"] == 2005 and later["context"]["model"] == "Giulia"
+
+
+def test_parts_chat_observes_shared_stock_changes(client, inventory_db):
+    question = {"question": "Do we have an alternator for a 2018 Subaru Outback?"}
+    before = client.post("/api/parts/ask", json=question)
+    assert before.status_code == 200
+    assert [match["part_number"] for match in before.json()["matches"]] == ["ALT-OUTBACK"]
+
+    with closing(sqlite3.connect(inventory_db)) as db, db:
+        db.execute("UPDATE pr_parts SET status = 'reserved' WHERE part_number = ?", ("ALT-OUTBACK",))
+
+    after = client.post("/api/parts/ask", json=question)
+    assert after.status_code == 200
+    assert after.json()["status"] == "no_match"
+    assert after.json()["matches"] == []
 
 
 def test_staff_draft_from_chat_through_simulated_send(client):

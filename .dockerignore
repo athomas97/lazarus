@@ -7,5 +7,6 @@
 **/.pytest_cache
 # Secrets never go into an image; compose passes them at runtime via env_file.
 **/.env
+**/.env.*
 **/*.db
 **/*.db-*
