@@ -1,0 +1,10 @@
+# Live overlay: real AI models and real phone calls, no environment variable to remember.
+#
+#   docker compose -f compose.demo.yaml -f compose.live.yaml up --build
+#
+# Needs orchestrator/.env filled in (backend keys, Twilio, LAZARUS_PUBLIC_BASE_URL) and `ngrok http 8765` running.
+# The dashboard shows "Live AI backends" and "Real phone calls (Twilio)" when this is active.
+services:
+  app:
+    environment:
+      LAZARUS_FAKE: "0"

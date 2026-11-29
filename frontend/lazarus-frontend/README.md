@@ -31,3 +31,5 @@ Set `LAZARUS_API_URL` to proxy to a different API, and `VITE_USE_POLLING=1` for 
 | `src/format.js` | Display helpers |
 | `src/index.css` | Design tokens (light and dark) |
 | `src/App.css` | Component styles |
+
+**Demo phone call** (header button): starts the demo manager's briefing call in the background and reports the result from the call log. With `LAZARUS_TELEPHONY=twilio` it rings `DEMO_MANAGER_PHONE`; otherwise the call is simulated and no phone rings.

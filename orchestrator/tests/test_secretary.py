@@ -557,3 +557,74 @@ async def test_twilio_bridge_rejects_unknown_call_ids():
                 await asyncio.wait_for(ws.recv(), 5)
     finally:
         await tw.aclose()
+
+
+async def test_twiml_is_served_over_http_and_calls_use_only_trial_safe_parameters():
+    """Twilio trial accounts reject inline Twiml ('limited parameter access'): the call is created with a Url that this
+    server answers with GET, using only To/From/Url/Method."""
+    import urllib.error
+    import urllib.request
+
+    from orchestrator.activity import ActivityLog
+    from orchestrator.repos.memory import MemoryActivityRepo
+    from orchestrator.telephony.twilio import _Pending
+
+    s = load_settings(base_env(LAZARUS_PUBLIC_BASE_URL="https://abc.ngrok-free.dev/"))
+    tw = TwilioTelephony(s, ActivityLog(MemoryActivityRepo()), backend_audio_format="g711_ulaw", port=0)
+    sent = {}
+
+    async def fake_api(method, path, data=None):
+        if method == "POST" and path == "Calls":
+            sent.update(data)
+            return {"sid": "CA1"}
+        return {"status": "failed"}  # stop run_call right after dialing
+
+    tw._api = fake_api
+    employee = type("E", (), {"phone": "+16045550100", "first_name": "Priya", "employee_id": "priya"})()
+    await tw.run_call(employee, "call-xyz", start=lambda: None)
+
+    assert set(sent) == {"To", "From", "Url"}  # trial accounts reject Twiml, Method, Timeout...
+    assert sent["Url"] == "https://abc.ngrok-free.dev/twiml?call_id=call-xyz"
+
+    await tw.ensure_server()
+    try:
+        tw._pending["call-ok"] = _Pending(start=lambda: None)
+        port = tw._server.sockets[0].getsockname()[1]
+
+        def get(call_id, post=False):
+            try:
+                data = b"CallSid=CA1&From=%2B16045550100" if post else None  # what Twilio sends
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/twiml?call_id={call_id}", data=data, timeout=5) as r:
+                    return r.status, r.headers.get("Content-Type"), r.read().decode()
+            except urllib.error.HTTPError as e:
+                return e.code, None, ""
+
+        status, ctype, body = await asyncio.to_thread(get, "call-ok")
+        assert status == 200 and ctype == "text/xml"
+        assert "wss://abc.ngrok-free.dev/twilio-media" in body and "call-ok" in body
+        assert (await asyncio.to_thread(get, "call-ok", True))[0] == 200  # Twilio POSTs by default
+        assert (await asyncio.to_thread(get, "guess"))[0] == 404  # unknown call ids get nothing
+        tw._pending["call-ok"].claimed = True
+        assert (await asyncio.to_thread(get, "call-ok"))[0] == 404  # one use only
+    finally:
+        await tw.aclose()
+
+
+async def test_call_that_ends_before_the_stream_connects_fails_fast_with_a_clear_reason():
+    from orchestrator.activity import ActivityLog
+    from orchestrator.repos.memory import MemoryActivityRepo
+
+    repo = MemoryActivityRepo()
+    tw = TwilioTelephony(load_settings(base_env()), ActivityLog(repo), backend_audio_format="g711_ulaw", port=0)
+
+    async def fake_api(method, path, data=None):
+        return {"sid": "CA1"} if (method, path) == ("POST", "Calls") else {"status": "completed"}
+
+    tw._api = fake_api
+    employee = type("E", (), {"phone": "+16045550100", "first_name": "Priya", "employee_id": "priya"})()
+    try:
+        outcome = await asyncio.wait_for(tw.run_call(employee, "call-1", start=lambda: None), 10)
+    finally:
+        await tw.aclose()
+    assert outcome == "failed"  # not "no_answer" after a minute
+    assert any("ended before the audio stream connected" in e.summary for e in repo.since(0))

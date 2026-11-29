@@ -58,6 +58,7 @@ class OpenAICompatibleTextBackend(Backend):
                 name=tc.function.name,
                 arguments=parse_arguments(tc.function.arguments),
                 raw_arguments=tc.function.arguments or "",
+                extra_content=(tc.model_extra or {}).get("extra_content"),
             )
             for tc in (msg.tool_calls or [])
             if getattr(tc, "type", "function") == "function"
