@@ -27,6 +27,10 @@ def build_backend(cfg: BackendConfig) -> Backend:
         from orchestrator.backends.openai_text import OpenAICompatibleTextBackend
 
         return OpenAICompatibleTextBackend(cfg)
+    if cfg.provider == "gemini":
+        from orchestrator.backends.gemini_live import GeminiLiveVoiceBackend
+
+        return GeminiLiveVoiceBackend(cfg)
     from orchestrator.backends.realtime_voice import RealtimeVoiceBackend
 
     return RealtimeVoiceBackend(cfg)

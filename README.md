@@ -38,7 +38,7 @@ To use real models:
 2. Start the stack with `LAZARUS_FAKE=0`:
 
    ```sh
-   LAZARUS_FAKE=0 docker compose -f compose.demo.yaml up --build
+   docker compose -f compose.demo.yaml -f compose.live.yaml up --build
    ```
 
 The `.env` file is read at runtime and never baked into an image. Compose always points the API at the `parts-mcp` container.
